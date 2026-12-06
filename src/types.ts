@@ -46,12 +46,36 @@ export interface Port {
 }
 
 export type Service = 'economy' | 'shared' | 'express' | 'warp' | 'comfort' | 'luxury' | 'vip';
-export type RouteMode = 'smart' | 'fast' | 'budget' | 'safe';
+export type RouteMode = 'smart' | 'fast' | 'budget' | 'safe' | 'assistRoute';
 export type Speed = 1 | 10 | 100 | 1000;
 export type Quality = 'auto' | 'high' | 'low' | '2d';
 export type TrafficEvent = 'normal' | 'solar' | 'asteroid' | 'queue' | 'closure' | 'unstable' |
-  'gravity' | 'supernova' | 'radiation' | 'berth' | 'fuel' | 'maintenance' | 'rush';
+  'gravity' | 'supernova' | 'radiation' | 'berth' | 'fuel' | 'maintenance' | 'rush' |
+  'trafficSlow' | 'trafficCongestion' | 'trafficSevere' | 'corridorClosed' | 'incident';
 export interface Traffic { event: TrafficEvent; gateId?: string }
+
+export type RouteCondition = 'smooth' | 'slow' | 'congested' | 'severe' | 'closed' | 'wormhole';
+export type FlightPhase = 'preflight' | 'launch' | 'orbitalInsertion' | 'orbitSpeed' | 'orbitalRaise' |
+  'escapeSpeed' | 'departGravity' | 'stellarDeparture' | 'joinCorridor' | 'cruise' | 'gravityAssist' |
+  'detour' | 'holdingLane' | 'jumpApproach' | 'check' | 'cleared' | 'jumping' | 'recovery' | 'refuel' |
+  'approach' | 'deceleration' | 'capture' | 'docking';
+
+export interface GravityWell {
+  bodyId: string;
+  center: Vec;
+  gmKm3S2: number;
+  orbitKmS: number;
+  escapeKmS: number;
+  surfaceRadiusKm: number;
+}
+
+export interface FlightMotion {
+  phase: FlightPhase;
+  terminal?: 'departure' | 'arrival';
+  fromKmS?: number;
+  toKmS?: number;
+  gravity?: GravityWell;
+}
 
 export interface Zone {
   id: string;
@@ -99,6 +123,11 @@ export interface Leg {
   energy: number;
   risk: number;
   refuel: number;
+  path?: Vec[];
+  motion?: FlightMotion;
+  corridor?: string;
+  condition?: RouteCondition;
+  delayMinutes?: number;
 }
 
 export interface Fare {
@@ -136,6 +165,9 @@ export interface Plan {
   zones: Zone[];
   noWormholes?: boolean;
   coincidesWith?: RouteMode;
+  avoided?: Vec[][];
+  branches?: { path: Vec[]; condition: RouteCondition; corridor: string }[];
+  priorityDocking?: boolean;
 }
 
 export interface Captain {
@@ -198,6 +230,7 @@ export interface Trip {
   prefix: Leg[];
   elapsed: number;
   notices: TripNotice[];
+  rerouteDeltaMinutes?: number;
   rating?: number;
   arrivalMinutes?: number;
   cancelReason?: 'user' | 'unavailable';

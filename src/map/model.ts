@@ -1,10 +1,11 @@
 import { getBodies, getBody, SOLAR_IDS } from '../data/catalog.ts';
 import { add, cross, distance, dot, lerp, norm, scale, sub, unit, ZERO } from '../engines/geometry.ts';
 import { GATES, HAZARDS, STATIONS } from '../engines/network.ts';
-import type { Body, Plan, Port, Vec } from '../types.ts';
+import type { Body, FlightPhase, Plan, Port, RouteCondition, Vec } from '../types.ts';
+import { legPath } from '../engines/trajectory.ts';
 import { bodiesInRadius } from './catalogIndex.ts';
 
-export type Style = 'orbit' | 'grid' | 'route' | 'wormhole' | 'danger' | 'guide';
+export type Style = 'orbit' | 'grid' | 'route' | 'wormhole' | 'danger' | 'guide' | 'slow' | 'congested' | 'severe' | 'closed' | 'branch';
 export type Line = { points: Vec[]; style: Style };
 export const LINE_STYLES: Record<Style, {color: string; opacity: number; dash?: [number,number]; width: number}> = {
   orbit:{color:'#8ba6d3',opacity:.19,width:1},
@@ -13,8 +14,15 @@ export const LINE_STYLES: Record<Style, {color: string; opacity: number; dash?: 
   wormhole:{color:'#a69aff',opacity:.88,width:1.8,dash:[8,6]},
   danger:{color:'#f56068',opacity:.7,width:1.6,dash:[5,6]},
   guide:{color:'#4bd9a5',opacity:.48,width:1.2,dash:[3,6]},
+  slow:{color:'#ffd15f',opacity:.96,width:2.3},
+  congested:{color:'#ff7070',opacity:.97,width:2.4},
+  severe:{color:'#d44659',opacity:1,width:2.5,dash:[6,4]},
+  closed:{color:'#a1aec0',opacity:.7,width:1.8,dash:[3,5]},
+  branch:{color:'#849ac7',opacity:.40,width:1.4,dash:[3,5]},
 };
-export type Marker = { id: string; position: Vec; body?: Body; kind: 'body'|'gate'|'station'|'hazard'|'ship'; radius?: number; size?: number };
+export const routeStyle = (condition?: RouteCondition): Style => !condition || condition==='smooth'?'route':condition;
+export type Marker = { id: string; position: Vec; body?: Body; kind: 'body'|'gate'|'station'|'hazard'|'ship'|'waypoint';
+  radius?: number; size?: number; phase?:FlightPhase; condition?:RouteCondition };
 export type Model = { lines: Line[]; markers: Marker[]; locate: (position: Vec) => Vec };
 const solarLayout: Record<string, {position: Vec; size: number}> = {
   sun:{position:[-.66,-.14,0],size:82},
@@ -81,14 +89,33 @@ export function modelFor(level: number, pickup: Port, dest: Port | undefined, pl
     const relative = sub(position,from);
     return add(lerp(modelFrom,modelTo,dot(relative,u) / d),[dot(relative,v) * 1.5 / d,dot(relative,w) * 1.5 / d,0]);
   };
-  const locate = (position: Vec): Vec => {
+  const orient = (relative: Vec): Vec => {
+    const x = dot(relative,axis), y=dot(relative,across), z=dot(relative,up);
+    return [x*.92-y*.35,x*.35+y*.92,z];
+  };
+  const overviewLocate = (position: Vec): Vec => {
     if (solar) return localSolar(position);
     const rel = sub(position,anchor);
-    const x = dot(rel,axis) * zoom;
-    const y = dot(rel,across) * zoom;
-    const z = dot(rel,up) * zoom;
-    if (portLevel && !focused) return [x,y,z];
-    return [x * .92 - y * .35, x * .35 + y * .92, z];
+    if (portLevel && !focused) return scale([dot(rel,axis),dot(rel,across),dot(rel,up)],zoom);
+    return scale(orient(rel),zoom);
+  };
+  const terminals = focused && plan && dest
+    ? [[pickup.position,'departure'],[dest.position,'arrival']].flatMap(([origin,side])=>{
+      const center=origin as Vec;
+      const radius=Math.max(0,...plan.legs.filter(leg=>leg.motion?.terminal===side)
+        .flatMap(leg=>legPath(leg).map(point=>distance(point,center))));
+      return radius>0&&radius*zoom<.13?[{center,radius}]:[];
+    }) : [];
+  const locate = (position: Vec): Vec => {
+    let view=overviewLocate(position);
+    for(const {center,radius} of terminals) {
+      const offset=sub(position,center),length=norm(offset);
+      if(length<=0 || length>=radius*7)continue;
+      const native=solar?sub(localSolar(position),localSolar(center)):orient(offset);
+      const spread=.23*(1-Math.exp(-length/radius))*(1-length/(radius*7))**2;
+      view=add(view,scale(unit(native),spread));
+    }
+    return view;
   };
 
   const lines: Line[] = [];
@@ -151,8 +178,17 @@ export function modelFor(level: number, pickup: Port, dest: Port | undefined, pl
   }
 
   if (plan && show.lanes) {
+    const activeLanes=new Set(plan.legs.map(leg=>leg.corridor));
+    for(const branch of plan.branches??[]) {
+      if(activeLanes.has(branch.corridor)&&branch.condition!=='closed')continue;
+      lines.push({points:branch.path.map(locate),style:branch.condition==='smooth'?'branch':routeStyle(branch.condition)});
+    }
     for (const leg of plan.legs) {
-      lines.push({points:[locate(leg.from),locate(leg.to)],style:leg.gateId ? 'wormhole' : 'route'});
+      lines.push({points:legPath(leg).map(locate),style:routeStyle(leg.condition??(leg.gateId?'wormhole':undefined))});
+      const phase=leg.motion?.phase;
+      if (phase && ['orbitSpeed','escapeSpeed','joinCorridor','deceleration','capture','gravityAssist','detour'].includes(phase)) {
+        markers.push({id:leg.id+'-phase',position:locate(leg.to),kind:'waypoint',phase,condition:leg.condition});
+      }
       if (leg.gateId && show.gates) {
         markers.push({id:leg.gateId + '-active',position:locate(leg.from),kind:'gate'});
         markers.push({id:leg.gateId + '-active-exit',position:locate(leg.to),kind:'gate'});
@@ -173,7 +209,7 @@ export function modelFor(level: number, pickup: Port, dest: Port | undefined, pl
 }
 
 export type View = { zoom: number; x: number; y: number; yaw: number; pitch: number };
-export type Point = { x: number; y: number; z: number };
+export type Point = { x: number; y: number; z: number; clipped?: boolean };
 export function projection(width: number, height: number, view: View, follow?: Vec) {
   const drawScale = Math.min(width / 2.50,height / 1.87) * view.zoom;
   const transform = ([x,y,z]: Vec) => {

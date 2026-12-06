@@ -7,6 +7,7 @@ import { useI18n } from '../i18n.ts';
 import { type Data } from '../store.ts';
 import type { Plan, Port, RouteMode, Service } from '../types.ts';
 import { BodyArt } from './BodyArt.tsx';
+import { PhaseTimeline, TrafficSummary } from './FlightPhases.tsx';
 import { Chip,Dialog,ListButton,Notice } from './common.tsx';
 
 export function SearchCard({pickup,to,onPickup,onDrop,swap}: {
@@ -74,13 +75,15 @@ export function HomeRide({data,reserve,pickup,search,quick,openCatalog,openTraff
   </>;
 }
 
-const icons = { smart: Sparkles, fast:Zap, budget:Wallet, safe:Shield };
+const icons = { smart: Sparkles, fast:Zap, budget:Wallet, safe:Shield, assistRoute:Orbit };
 export function QuotePanel({pickup,to,searchPickup,searchDrop,swap,reserve,plan,results,mode,setMode,compare,setCompare,service,onChooseShip,
-  passengers,onPassenger,includeCoupon,onCoupon,couponAvailable,amountAvailable,problem,onWallet,onDetails,onSubmit,busy,departure,setDeparture,back}: {
+  passengers,onPassenger,includeCoupon,onCoupon,couponAvailable,priorityDocking,onPriorityDocking,
+  amountAvailable,problem,onWallet,onDetails,onSubmit,busy,departure,setDeparture,back}: {
   pickup:Port;to:Port;searchPickup:()=>void;searchDrop:()=>void;swap:()=>void;reserve:boolean;plan?:Plan;results?:RouteResults;
   mode:RouteMode;setMode:(mode:RouteMode)=>void;compare:boolean;setCompare:(value:boolean)=>void;
   service:Service;onChooseShip:()=>void;passengers:number;onPassenger:(value:number)=>void;
   includeCoupon:boolean;onCoupon:(value:boolean)=>void;couponAvailable:boolean;amountAvailable:number;
+  priorityDocking:boolean;onPriorityDocking:(value:boolean)=>void;
   problem?:string;onWallet:()=>void;onDetails:()=>void;onSubmit:()=>void;busy:boolean;departure:{date:string;time:string};
   setDeparture:(value:{date:string;time:string})=>void;back:()=>void;
 }) {
@@ -114,7 +117,7 @@ export function QuotePanel({pickup,to,searchPickup,searchDrop,swap,reserve,plan,
         return <label className={'route-option '+(selected?'route-selected':'')} key={option.mode}>
           <input type="radio" name="route-option" value={option.mode} checked={selected} onChange={()=>{setCompare(false);setMode(option.mode);}}/>
           <span className="route-icon"><Icon size={16}/></span>
-          <span><strong>{t(option.mode)}</strong><small>{option.coincidesWith?t('sharedRoute',{route:t(option.coincidesWith)}):duration(option.minutes,true)}</small></span>
+          <span><strong>{t(option.mode)}</strong><small>{option.coincidesWith?t('sharedRoute',{route:t(option.coincidesWith)}):duration(option.minutes)}</small></span>
           <b>{money(option.fare.total)}</b>
         </label>;
       })}
@@ -129,6 +132,11 @@ export function QuotePanel({pickup,to,searchPickup,searchDrop,swap,reserve,plan,
       {plan.rejected && <div className="quote-detour"><Shield size={15}/><span>{t('detourMore',{distance:dist(plan.detourLy),time:duration(plan.detourMinutes)})}</span></div>}
       <button type="button" className="text-button" onClick={onDetails}>{t('routeDetails')}<ChevronRight size={14}/></button>
     </div>}
+    {plan && <><TrafficSummary plan={plan}/><PhaseTimeline plan={plan}/></>}
+    {(plan || priorityDocking) && <label className="check-line" title={t('priorityDockingDetails')}>
+      <input type="checkbox" checked={priorityDocking} onChange={event=>onPriorityDocking(event.target.checked)}/>
+      {t('priorityDocking')} · {money(ECONOMY.priorityDockingCents,true)}
+    </label>}
     {couponAvailable && plan && <label className="check-line">
       <input type="checkbox" checked={includeCoupon} onChange={event=>onCoupon(event.target.checked)}/>{t('applyCoupon')}
     </label>}

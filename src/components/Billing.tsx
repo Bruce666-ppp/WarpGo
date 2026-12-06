@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useI18n } from '../i18n.ts';
 import type { Fare,Plan,Trip } from '../types.ts';
 import { Dialog,Values } from './common.tsx';
+import { PhaseTimeline, TrafficSummary } from './FlightPhases.tsx';
 
 export function FareRows({fare}: {fare:Fare}) {
   const {t,money,n} = useI18n();
@@ -34,6 +35,8 @@ export function Billing({plan,trip,close}: {plan:Plan;trip?:Trip;close:()=>void}
     <div className="dialog-stack">
       {trip && <div className="ticket-header"><span>{trip.id}</span><strong>{names(trip.from.names)} · {names(trip.to.names)}</strong></div>}
       <RouteValues plan={plan}/>
+      <TrafficSummary plan={plan}/>
+      <PhaseTimeline plan={plan}/>
       {plan.rejected && <p className="muted compact">{t('hazardModel')}</p>}
       <h3>{t('fareBreakdown')}</h3><FareRows fare={trip?.quote.fare??plan.fare}/>
     </div>

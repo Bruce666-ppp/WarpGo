@@ -10,7 +10,7 @@ import { I18n,makeI18n,useI18n } from './i18n.ts';
 import { addRecent,balances,book,cancelTrip,clampPassengers,hasStorage,rateTrip,resetSimulation,saveFavorite,
   selectActive,setPort,setPreferences,setTraffic,tick,useData,type Data,type StoreIssue } from './store.ts';
 import type { Favorite,Plan,Port,RouteMode,Service,Trip } from './types.ts';
-import { AccountPage,FavoriteForm,LanguageDialog,SavedDialog,WalletDialog } from './components/Account.tsx';
+import { AccountPage,FavoriteForm,LanguageDialog,SavedDialog,ShareDialog,WalletDialog } from './components/Account.tsx';
 import { Billing } from './components/Billing.tsx';
 import { Brand,Dialog,Notice,Values } from './components/common.tsx';
 import { OrderDialog,OrdersPage } from './components/Orders.tsx';
@@ -28,7 +28,7 @@ type DialogState =
   | {key:'captain'|'order'|'cancel'|'rating';id:string}
   | {key:'gate';id:string}
   | {key:'favoriteForm';item:{bodyId:string;portId?:string}}
-  | {key:'wallet'|'language'|'traffic'|'ships'|'favorites'|'help'|'sources'|'about'|'reset'|'install'};
+  | {key:'wallet'|'language'|'traffic'|'ships'|'favorites'|'help'|'sources'|'about'|'reset'|'install'|'share'};
 type InstallPrompt = Event & {prompt:()=>Promise<void>;userChoice:Promise<{outcome:string}>};
 
 const tabIcons={ride:Ship,reserve:CalendarDays,trips:ReceiptText,account:UserRound};
@@ -116,6 +116,7 @@ function WarpGo({data}: {data:Data}) {
   const [mode,setMode] = useState<RouteMode>('smart');
   const [compare,setCompare] = useState(false);
   const [coupon,setCoupon] = useState(false);
+  const [priorityDocking,setPriorityDocking] = useState(false);
   const [departure,setDeparture] = useState(defaultsDate);
   const [quote,setQuote] = useState<{key:string;results:RouteResults}>();
   const [busy,setBusy] = useState(false);
@@ -219,14 +220,14 @@ function WarpGo({data}: {data:Data}) {
   const reserve=tab==='reserve';
   const discounted=coupon&&data.couponAvailable;
   const timeCode=reserve?departure.date+'T'+departure.time:'now';
-  const quoteKey=[data.port.id,destination?.id,service,passengers,data.traffic.event,data.traffic.gateId,discounted,timeCode].join('|');
+  const quoteKey=[data.port.id,destination?.id,service,passengers,data.traffic.event,data.traffic.gateId,discounted,priorityDocking,timeCode].join('|');
   useEffect(()=>{
     if(!destination)return;
     let stale=false;
     const time=reserve?Date.parse(timeCode):Date.now();
     const priceTime=Number.isFinite(time)?time:Date.now();
     void computeRoutes({from:data.port,to:destination,service,passengers,traffic:data.traffic,time:priceTime,
-      discount:discounted?ECONOMY.couponCents:0}).then(results=>{if(!stale)setQuote({key:quoteKey,results});});
+      discount:discounted?ECONOMY.couponCents:0,priorityDocking}).then(results=>{if(!stale)setQuote({key:quoteKey,results});});
     return ()=>{stale=true;};
   },[quoteKey]);
   const results=quote?.key===quoteKey?quote.results:undefined;
@@ -239,7 +240,7 @@ function WarpGo({data}: {data:Data}) {
     panel.current?.scrollTo(0,0);
   }
   function clearDraft() {
-    setDestination(undefined);setQuote(undefined);setCompare(false);setMode('smart');setCoupon(false);setIssue(null);setReplay(undefined);
+    setDestination(undefined);setQuote(undefined);setCompare(false);setMode('smart');setCoupon(false);setPriorityDocking(false);setIssue(null);setReplay(undefined);
     panel.current?.scrollTo(0,0);
   }
   function target(port:Port) {
@@ -280,7 +281,7 @@ function WarpGo({data}: {data:Data}) {
   const plotTo=playedTrip?.to??shownTrip?.to??destination;
   function openTraffic(){setDialog({key:'traffic'});}
   function changeClass(value:Service) {setService(value);setPassengers(clampPassengers(value,passengers));setCompare(false);close();}
-  function openAccount(key:'language'|'wallet'|'favorites'|'home'|'help'|'sources'|'about'|'reset'){
+  function openAccount(key:'language'|'wallet'|'favorites'|'home'|'help'|'sources'|'about'|'reset'|'share'){
     if(key==='home')pick('home');else setDialog({key});
   }
   async function requestInstall() {
@@ -333,6 +334,7 @@ function WarpGo({data}: {data:Data}) {
             swap={()=>{void setPort(destination);target(data.port);}} reserve={reserve} results={results} plan={selected} mode={mode}
             setMode={setMode} compare={compare} setCompare={setCompare} service={service} onChooseShip={()=>setDialog({key:'ships'})}
             passengers={passengers} onPassenger={setPassengers} includeCoupon={discounted} onCoupon={setCoupon} couponAvailable={data.couponAvailable}
+            priorityDocking={priorityDocking} onPriorityDocking={setPriorityDocking}
             problem={issue?t(issue):undefined} amountAvailable={balances(data).spendable} onWallet={()=>setDialog({key:'wallet'})}
             onDetails={()=>{if(selected)showBill(selected);}} onSubmit={()=>void submit()} busy={busy} departure={departure}
             setDeparture={setDeparture} back={clearDraft}/>
@@ -348,6 +350,7 @@ function WarpGo({data}: {data:Data}) {
     </main>
     {tab==='trips'&&<OrdersPage trips={data.trips} open={trip=>setDialog({key:'order',id:trip.id})} onRide={()=>go('ride')}/>}
     {tab==='account'&&<AccountPage data={data} open={openAccount} goTrips={()=>go('trips')} install={()=>void requestInstall()}/>}
+    {dialog?.key==='share'&&<ShareDialog close={close}/>}
     {toast&&<div className="toast" role="status"><Star size={15}/>{toast}</div>}
     {dialog?.key==='picker'&&<Picker key={dialog.mode+'/'+(dialog.bodyId??'')} mode={dialog.mode} bodyId={dialog.bodyId} close={close} data={data}
       select={port=>{if(dialog.mode==='pickup')usePickup(port);else {if(tab!=='reserve')go('ride');target(port);}}}
@@ -381,12 +384,13 @@ function WarpGo({data}: {data:Data}) {
       <Dialog title={t(dialog.key==='sources'?'dataSource':dialog.key as 'help'|'about'|'reset'|'install')} close={close}>
       <div className="dialog-stack">
         {dialog.key==='help'&&<ol className="help-list"><li>{t('help1')}</li><li>{t('help2')}</li><li>{t('help3')}</li></ol>}
-        {dialog.key==='sources'&&<><p>{t('sourceText')}</p><Values rows={[[t('snapshot'),solarEpoch]]}/>
+        {dialog.key==='sources'&&<><p>{t('sourceText')}</p><p>{t('sourceGravity')}</p><Values rows={[[t('snapshot'),solarEpoch]]}/>
           <ul className="help-list"><li><a href="https://ssd.jpl.nasa.gov/horizons/" target="_blank" rel="noreferrer">NASA / JPL Horizons</a></li>
             <li><a href="https://exoplanetarchive.ipac.caltech.edu/" target="_blank" rel="noreferrer">NASA Exoplanet Archive</a></li>
             <li><a href="https://simbad.cds.unistra.fr/simbad/" target="_blank" rel="noreferrer">CDS SIMBAD</a></li>
+            <li><a href="https://ssd.jpl.nasa.gov/astro_par.html" target="_blank" rel="noreferrer">NASA / JPL Astrodynamics</a></li>
             <li><a href={PLANCK.url} target="_blank" rel="noreferrer">{PLANCK.title}</a></li></ul></>}
-        {dialog.key==='about'&&<><h3>WarpGo 1.0.0</h3><p>{t('tagline')}</p><p>{t('aboutText')}</p></>}
+        {dialog.key==='about'&&<><h3>WarpGo 2.0.0</h3><p>{t('tagline')}</p><p>{t('aboutText')}</p></>}
         {dialog.key==='install'&&<p>{t('installHint')}</p>}
         {dialog.key==='reset'&&<><p>{t('resetConfirm')}</p><button type="button" className="danger-button" onClick={async()=>{
           await resetSimulation();setMutedTrip(undefined);clearDraft();go('ride');

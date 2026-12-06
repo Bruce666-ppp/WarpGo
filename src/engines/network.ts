@@ -1,6 +1,6 @@
 import { getBody, SOLAR_IDS } from '../data/catalog.ts';
 import { ECONOMY, SERVICES, SERVICE_IDS } from '../data/economy.ts';
-import type { Gate, Service, Traffic, TrafficEvent, Vec, Zone } from '../types.ts';
+import type { Gate, RouteCondition, Service, Traffic, TrafficEvent, Vec, Zone } from '../types.ts';
 import { add, distance, KM_LY, norm, scale, sub, unit } from './geometry.ts';
 
 const position = (id: string) => getBody(id)!.position!;
@@ -52,7 +52,8 @@ export const STATIONS = [
   { id: 'rs-deep', position: scale(cosmicStop,.74) },
 ];
 export const EVENTS: TrafficEvent[] = [
-  'normal','solar','asteroid','queue','closure','unstable','gravity','supernova','radiation','berth','fuel','maintenance','rush',
+  'normal','trafficSlow','trafficCongestion','trafficSevere','incident','corridorClosed',
+  'solar','asteroid','queue','closure','unstable','gravity','supernova','radiation','berth','fuel','maintenance','rush',
 ];
 export function getTrafficGates(traffic: Traffic) {
   return GATES.map(g => {
@@ -66,7 +67,8 @@ export function getTrafficGates(traffic: Traffic) {
 }
 export const allowsGate = (gate: Gate, service: Service) => gate.open && gate.stable >= .81 && gate.supportedServices.includes(service);
 export function safetyZones(traffic: Traffic, service: Service, from: Vec, to: Vec) {
-  const events = [];
+  const sun = getBody('sun')!;
+  const events = [zone('solar-exclusion',sun.position!,[0,0,0,sun.radius!*KM_LY*1.20],'sun')];
   if (traffic.event === 'asteroid') {
     events.push(zone('asteroid', scale(position('mars'),.53), [0,0,0,norm(position('mars')) * .064]));
   }
@@ -84,7 +86,33 @@ export function regionalTraffic(fromBody: string, toBody: string, traffic: Traff
     speedScale: traffic.event === 'solar' && solar ? .72 : traffic.event === 'fuel' ? .62 : 1,
     docking: traffic.event === 'berth' ? 11 : 4,
     refuelMinutes: traffic.event === 'fuel' ? 12 : 5,
-    demand: traffic.event === 'rush' ? 2.25 : traffic.event === 'berth' ? 1.35 : traffic.event === 'queue' ? 1.14 : 1,
+    demand: traffic.event === 'rush' ? 2.25 : traffic.event === 'berth' || traffic.event === 'trafficSevere' ? 1.35 :
+      traffic.event === 'queue' || traffic.event === 'trafficCongestion' ? 1.14 : 1,
     supply: traffic.event === 'fuel' || traffic.event === 'solar' ? .84 : 1,
   };
+}
+
+export type Lane = 'main' | 'relief' | 'connector' | 'detour' | 'assist';
+type LaneProfile = { condition: RouteCondition; speed: number; delay: number; energy: number };
+export function laneProfile(lane: Lane,traffic: Traffic): LaneProfile {
+  const main = lane === 'main';
+  const alternate = lane === 'relief' || lane === 'detour';
+  switch(traffic.event) {
+    case 'trafficSlow': return {condition:'slow',speed:main?.72:.84,delay:main?4:2,energy:1.12};
+    case 'trafficCongestion': return main
+      ? {condition:'congested',speed:.42,delay:18,energy:1.30}
+      : {condition:'slow',speed:.72,delay:8,energy:1.15};
+    case 'trafficSevere': return main
+      ? {condition:'severe',speed:.22,delay:33,energy:1.48}
+      : {condition:'congested',speed:.51,delay:14,energy:1.25};
+    case 'incident':
+    case 'corridorClosed': return main
+      ? {condition:'closed',speed:0,delay:0,energy:0}
+      : {condition:'slow',speed:.71,delay:8,energy:1.16};
+    case 'asteroid':
+    case 'radiation':
+    case 'solar':
+    case 'maintenance': return {condition:'slow',speed:.88,delay:main?3:1,energy:1.06};
+    default: return {condition:'smooth',speed:alternate?.88:1,delay:0,energy:1};
+  }
 }

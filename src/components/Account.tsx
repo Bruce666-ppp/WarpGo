@@ -1,5 +1,5 @@
 import { useState,type FormEvent } from 'react';
-import { BookOpen,Bookmark,Check,CircleHelp,Compass,Globe2,History,Languages,MapPin,Plus,Settings2,Shield,Star,Trash2,UserRound,Wallet } from 'lucide-react';
+import { BookOpen,Bookmark,Check,CircleHelp,Compass,Copy,Globe2,History,Languages,MapPin,Plus,Settings2,Share2,Shield,Star,Trash2,UserRound,Wallet } from 'lucide-react';
 import { getBody,getPort,solarEpoch } from '../data/catalog.ts';
 import { ECONOMY } from '../data/economy.ts';
 import { parseCredits } from '../engines/pricing.ts';
@@ -8,6 +8,28 @@ import { useI18n } from '../i18n.ts';
 import { balances,removeFavorite,setPreferences,topUp,type Data,type StoreIssue } from '../store.ts';
 import type { Favorite,Port,Quality,Speed } from '../types.ts';
 import { Chip,Dialog,ListButton,Notice,Values } from './common.tsx';
+
+const DEMO_URL='https://bruce666-ppp.github.io/WarpGo/';
+const demoQr=new URL('../../docs/warpgo-qr.png',import.meta.url).href;
+
+export function ShareDialog({close}:{close:()=>void}) {
+  const {t}=useI18n();
+  const [copied,setCopied]=useState(false);
+  return <Dialog title={t('shareDemo')} close={close}><div className="dialog-stack">
+    <figure className="demo-qr"><img src={demoQr} width={180} height={180} alt={t('demoQrAlt')}/>
+      <figcaption>{t('demoQrHint')}</figcaption>
+    </figure>
+    <label className="field-label">{t('demoLink')}<input type="url" readOnly value={DEMO_URL} onFocus={event=>event.currentTarget.select()}/></label>
+    <div className="demo-actions">
+      <a className="primary-button" href={DEMO_URL} target="_blank" rel="noreferrer">{t('openDemo')}</a>
+      {navigator.clipboard&&<button className="secondary-button" type="button" onClick={async()=>{
+        try{await navigator.clipboard.writeText(DEMO_URL);setCopied(true);}catch{setCopied(false);}
+      }}><Copy size={16}/>{t(copied?'copied':'copyDemo')}</button>}
+      {typeof navigator.share==='function'&&<button className="secondary-button" type="button"
+        onClick={()=>void navigator.share({title:'WarpGo',url:DEMO_URL}).catch(()=>{})}><Share2 size={16}/>{t('shareDemo')}</button>}
+    </div>
+  </div></Dialog>;
+}
 
 export function WalletDialog({data,close}: {data:Data;close:()=>void}) {
   const {t,money,date,n} = useI18n();
@@ -100,7 +122,7 @@ export function FavoriteForm({item,onSave,close}: {item:{bodyId:string;portId?:s
   </form></Dialog>;
 }
 
-export function AccountPage({data,open,goTrips,install}: {data:Data;open:(dialog:'language'|'wallet'|'favorites'|'home'|'help'|'sources'|'about'|'reset')=>void;goTrips:()=>void;install:()=>void}) {
+export function AccountPage({data,open,goTrips,install}: {data:Data;open:(dialog:'language'|'wallet'|'favorites'|'home'|'help'|'sources'|'about'|'reset'|'share')=>void;goTrips:()=>void;install:()=>void}) {
   const {t,n,names,body,dist,money} = useI18n();
   const balance=balances(data);
   const [name,setName] = useState(data.nickname);
@@ -151,12 +173,15 @@ export function AccountPage({data,open,goTrips,install}: {data:Data;open:(dialog
           {[1,10,100,1000].map(speed=><option value={speed} key={speed}>{speed}×</option>)}
         </select></label>
         <label className="settings-line">{t('sound')}<input type="checkbox" role="switch" checked={data.sound} onChange={e=>void setPreferences({sound:e.target.checked})}/></label>
+        <label className="settings-line" title={t('liveIncidentsHint')}>{t('liveIncidents')}<input type="checkbox" role="switch"
+          checked={data.liveIncidents??false} onChange={e=>void setPreferences({liveIncidents:e.target.checked})}/></label>
       </div>
       <div className="paper-card">
         <h2>{t('help')}</h2>
         <ListButton title={t('help')} icon={<CircleHelp size={19}/>} onClick={()=>open('help')}/>
         <ListButton title={t('dataSource')} icon={<BookOpen size={19}/>} onClick={()=>open('sources')}/>
         <ListButton title={t('about')} icon={<Compass size={19}/>} onClick={()=>open('about')}/>
+        <ListButton title={t('shareDemo')} sub={t('demoLink')} icon={<Share2 size={19}/>} onClick={()=>open('share')}/>
         <ListButton title={t('install')} icon={<Plus size={19}/>} onClick={install}/>
         <ListButton title={t('reset')} icon={<Trash2 size={19}/>} onClick={()=>open('reset')}/>
       </div>

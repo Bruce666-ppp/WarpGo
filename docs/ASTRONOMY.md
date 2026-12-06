@@ -10,6 +10,7 @@
 | --- | --- |
 | 太陽系位置 / Solar System vectors | Serial single-epoch NASA/JPL Horizons requests for the Sun, eight planets, Pluto and five natural satellites. [Horizons API](https://ssd-api.jpl.nasa.gov/doc/horizons.html) |
 | 行星半徑 / Planet radii | Mean radii from NASA/JPL physical parameter tables. [Planet physical data](https://ssd.jpl.nasa.gov/planets/phys_par.html) · [Satellite physical data](https://ssd.jpl.nasa.gov/sats/phys_par/) |
+| 引力參數 / Gravitational parameters | Solar and planetary GM values in km³/s² from the DE440 table, with satellite values from JPL's physical parameters. [JPL astronomical parameters](https://ssd.jpl.nasa.gov/astro_par.html) · [JPL satellite parameters](https://ssd.jpl.nasa.gov/sats/phys_par/) |
 | 天體識別與位置 / Sky identifiers and coordinates | A curated cross-section of published values and identifiers. Values for pairs, remnants and extended objects represent approximate catalogue centres. [CDS SIMBAD](https://simbad.cds.unistra.fr/simbad/) |
 | 星雲與星系 / Nebulae and galaxies | Selected factual entries from NASA's Hubble Messier Catalogue. [Hubble Messier Catalogue](https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/) |
 | 銀心及 M87 / Galactic centre and M87 | Rounded sky positions and distances from Chandra, NASA and catalogue coordinates. [Chandra Sagittarius A*](https://chandra.si.edu/photo/2013/sgra_gas/index.html) · [NASA M87](https://www.nasa.gov/missions/spitzer/the-giant-galaxy-around-the-giant-black-hole/) |
@@ -19,6 +20,12 @@
 路線使用與地球相同現今歷元的座標參考框架。近距離幾何位置在需要時作當前共動框架中的近似。對遠距離天體，光行距離為獨立欄位。對本星系群、拉尼亞凱亞等欠缺適用中心的資料保留空值。天體錨定的太空港、蟲洞及交通設施有各自的合成三維座標。
 
 The route model places local positions on an approximate present-epoch spatial slice. For distant redshift-based objects, comoving distance sets the routing position, with light-travel distance exposed separately. Aggregates without an adopted route centre remain browseable, including the Local Group and Laniakea. Pictured planets, the star texture, traffic infrastructure, access regions and operating margins are illustrative or simulated.
+
+## 軌道近似 / Orbital approximation
+
+引擎在模擬軌道半徑 r 使用圓軌道速度 √(GM/r)、逃逸速度 √(2GM/r)，以及局部重力 GM/r²。軌道和速度變化影響分段時間與能源費。木星助推採用近心點估算的雙曲線偏折。沒有已知質量資料的深空站使用模擬的進場、減速及靠泊程序。俯視星圖放大港口附近軌跡，航行與避險則使用原始三維取樣點。
+
+The engine uses circular speed √(GM/r), escape speed √(2GM/r) and local gravity GM/r² at the modeled orbital radius. Arc length and speed changes influence phase time and energy charges. The Jupiter flyby approximates hyperbolic deflection at periapsis. Deep-space stations without an adopted mass use simulated approach and docking procedures. The top-down view magnifies short local arcs, while playback and clearance checks use the original three-dimensional points. [NASA orbital flight reference](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/flight-to-orbit/) · [NASA gravity assists](https://science.nasa.gov/learn/basics-of-space-flight/chapter4-1/)
 
 ## 更新方式 / Updating the data
 

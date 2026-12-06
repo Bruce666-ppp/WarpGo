@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { DEFAULT_PORT } from './data/catalog.ts';
 import { ECONOMY, SERVICES } from './data/economy.ts';
 import { dispatch } from './engines/dispatch.ts';
-import { advanceTrip, replanTrip, simulateSpeed } from './engines/simulation.ts';
+import { advanceTrip, liveIncident, replanTrip, simulateSpeed } from './engines/simulation.ts';
 import type { Favorite, Language, Plan, Port, Quality, Service, Speed, Traffic, Transaction, Trip } from './types.ts';
 
 const KEY = 'warpgo-v1';
@@ -16,6 +16,7 @@ export interface Data {
   quality: Quality;
   speed: Speed;
   sound: boolean;
+  liveIncidents?: boolean;
   ledger: Transaction[];
   couponAvailable: boolean;
   trips: Trip[];
@@ -116,14 +117,17 @@ export function tick(now = Date.now()) {
   const preflight = activeTrip && ['matching','approaching','traveling'].includes(activeTrip.status)
     ? advanceTrip(activeTrip,now,active.traffic) : undefined;
   const due = (!activeTrip || !isHeld(activeTrip)) && active.trips.some(trip => trip.status === 'scheduled' && trip.scheduledAt! <= now);
-  if (!due && (!preflight || preflight === activeTrip)) return;
+  const incident = active.liveIncidents && activeTrip && liveIncident(activeTrip,active.traffic,now);
+  if (!incident && !due && (!preflight || preflight === activeTrip)) return;
   void change(state => {
     const trip = tripOf(state);
     if (trip && isHeld(trip)) {
-      const next = advanceTrip(trip,now,state.traffic);
+      const advanced = advanceTrip(trip,now,state.traffic);
+      const event=state.liveIncidents?liveIncident(advanced,state.traffic,now):null;
+      const next=event?replanTrip(advanced,event,now):advanced;
       if (next === trip) return state;
       const updated = replaceTrip(state,next);
-      return {...updated,port:next.status === 'arrived' ? next.to : state.port,
+      return {...updated,traffic:event??state.traffic,port:next.status === 'arrived' ? next.to : state.port,
         couponAvailable: next.status === 'cancelled' && next.couponUsed ? true : state.couponAvailable };
     }
     const due = state.trips.filter(t => t.status === 'scheduled' && t.scheduledAt! <= now)
@@ -147,7 +151,7 @@ export async function topUp(amount: number): Promise<StoreIssue> {
   return result;
 }
 
-export const setPreferences = (settings: Partial<Pick<Data,'lang'|'languageChosen'|'nickname'|'home'|'quality'|'speed'|'sound'>>) =>
+export const setPreferences = (settings: Partial<Pick<Data,'lang'|'languageChosen'|'nickname'|'home'|'quality'|'speed'|'sound'|'liveIncidents'>>) =>
   change(state => {
     const trip = tripOf(state);
     const changed = settings.speed && trip ? replaceTrip(state,simulateSpeed(trip,settings.speed,Date.now())) : state;

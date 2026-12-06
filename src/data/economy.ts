@@ -8,6 +8,7 @@ export const ECONOMY = {
   initialCents: 100_000_000 * 100, maxCents: 9_000_000_000_000_000,
   topUps: [100_000, 1_000_000, 10_000_000, 100_000_000, 1_000_000_000],
   couponCents: 30_000,
+  priorityDockingCents: 4_000,
 };
 
 export interface ShipClass {

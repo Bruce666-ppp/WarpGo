@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointer } from 'react';
-import { CircleDot, Compass, Crosshair, Layers3, LocateFixed, MapPin, Minus, Navigation, Plus, Radio, RotateCw, Satellite, Ship, TriangleAlert, Waypoints } from 'lucide-react';
+import { CircleDot, Compass, Crosshair, Layers3, LocateFixed, Map as MapIcon, MapPin, Minus, Navigation, Plus, Radio, RotateCw, Satellite, Ship, TriangleAlert, Waypoints } from 'lucide-react';
 import { SOLAR_IDS } from '../data/catalog.ts';
 import { clamp } from '../engines/geometry.ts';
-import type { Track } from '../engines/simulation.ts';
+import { trackPlan, type Track } from '../engines/simulation.ts';
 import { useI18n, type Message } from '../i18n.ts';
-import { levelFor, LINE_STYLES, modelFor, projection, type View } from '../map/model.ts';
+import { levelFor, LINE_STYLES, modelFor, projection, routeStyle, type View } from '../map/model.ts';
+import { chaseProjection, navigationModel } from '../map/navigation.ts';
 import type { createRenderer, ChartDot, Segment } from '../map/webgl.ts';
-import type { Plan, Port, Quality, Traffic } from '../types.ts';
+import type { Plan, Port, Quality, RouteCondition, Traffic } from '../types.ts';
 import { BodyArt } from './BodyArt.tsx';
+import { conditionLabels } from './FlightPhases.tsx';
 
 type Renderer = ReturnType<typeof createRenderer>;
 type ScreenBounds = { left:number; right:number; top:number; bottom:number };
@@ -24,6 +26,7 @@ function segmentList(lines: ReturnType<typeof modelFor>['lines'], project: Retur
   for (const line of lines) {
     for (let i = 1; i < line.points.length; i++) {
       const a = project(line.points[i-1]), b = project(line.points[i]);
+      if(a.clipped||b.clipped)continue;
       if ((a.x < -40 && b.x < -40) || (a.x > width + 40 && b.x > width + 40)
         || (a.y < -40 && b.y < -40) || (a.y > height + 40 && b.y > height + 40)) continue;
       segments.push({x1:a.x,y1:a.y,x2:b.x,y2:b.y,z:(a.z+b.z)/2,style:line.style});
@@ -64,7 +67,7 @@ interface Props {
   visible: boolean; onBody: (id: string) => void; onTraffic: ()=>void; onGate: (id: string)=>void;
 }
 export function StarMap({pickup,destination,plan,track,quality,traffic,visible,onBody,onTraffic,onGate,catalogRevision}: Props) {
-  const {t,body,names,lang} = useI18n();
+  const {t,body,names,duration,n} = useI18n();
   const region = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLDivElement>(null);
   const fallback = useRef<HTMLCanvasElement>(null);
@@ -80,6 +83,8 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
   const [popover,setPopover] = useState<'scale'|'layers'|null>(null);
   const [keyOpen,setKeyOpen] = useState(false);
   const [follow,setFollow] = useState(false);
+  const [scene,setScene] = useState<'map'|'navigation'>('map');
+  const navigating = !!plan && mode==='3d' && scene==='navigation';
   const fingers = useRef(new Map<number,{x:number;y:number}>());
   const wasTracking = useRef(false);
   const gesture = useRef<{distance:number;angle:number;x:number;y:number} | null>(null);
@@ -90,7 +95,7 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
   useEffect(() => {
     const wrapper = region.current;
     if (!wrapper) return;
-    const overlays = Array.from(wrapper.querySelectorAll('.map-title, .map-top-actions, .map-right-controls, .map-bottom > div'));
+    const overlays = Array.from(wrapper.querySelectorAll('.map-title-stack, .map-top-actions, .map-right-controls, .map-bottom > div, .nav-hud'));
     const sync = () => {
       const frame = wrapper.getBoundingClientRect();
       const controls = overlays.map(node => node.getBoundingClientRect()).filter(rect => rect.width && rect.height)
@@ -105,11 +110,12 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
     overlays.forEach(node => observer.observe(node));
     sync();
     return () => observer.disconnect();
-  },[]);
+  },[!!plan,navigating]);
   useEffect(() => {
     setLevel(desiredLevel);
     setView(BASE);
   },[pickup.id,destination?.id,desiredLevel]);
+  useEffect(()=>{if(!plan)setScene('map');},[!!plan]);
 
   const resetRender = useCallback(() => {
     setMode('2d');
@@ -161,6 +167,7 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
 
   function down(event: ReactPointer<HTMLDivElement>) {
     if (event.button !== 0 && event.button !== 2 && event.pointerType !== 'touch') return;
+    if(navigating)setScene('map');
     setFollow(false);
     event.currentTarget.setPointerCapture(event.pointerId);
     fingers.current.set(event.pointerId,{x:event.clientX,y:event.clientY});
@@ -194,14 +201,26 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
     gesture.current = null;
   }
 
-  const model = useMemo(() => modelFor(level,pickup,destination,plan,layers),[level,pickup,destination,plan,layers,catalogRevision]);
-  const focused = follow && track ? model.locate(track.position) : undefined;
+  const previewTrack=useMemo(()=>{
+    if(!plan)return undefined;
+    const orbitIndex=plan.legs.findIndex(leg=>leg.motion?.phase==='orbitalInsertion');
+    const index=Math.max(0,orbitIndex);
+    const time=plan.boarding+plan.legs.slice(0,index).reduce((total,leg)=>total+leg.duration,0)+(plan.legs[index]?.duration??0)*.56;
+    return trackPlan(plan,time);
+  },[plan]);
+  const navTrack=track??previewTrack;
+  const routeOverview=useMemo(()=>modelFor(level,pickup,destination,plan,layers),[level,pickup,destination,plan,layers,catalogRevision]);
+  const navModel=useMemo(()=>navigating&&plan&&navTrack?navigationModel(plan,navTrack,layers):undefined,[navigating,plan,navTrack,layers]);
+  const model=navModel??routeOverview;
+  const visibleTrack=navModel?navTrack:track;
+  const focused = !navModel && follow && track ? model.locate(track.position) : undefined;
   const w = size.w || 720, h = size.h || 520;
-  const project = useMemo(() => projection(w,h,view,focused),[w,h,view,focused]);
+  const project = useMemo(() => navModel?chaseProjection(w,h,view.zoom)
+    : projection(w,h,plan?{...view,pitch:0}:view,focused),[w,h,view,focused,!!navModel,!!plan]);
   const geometry = useMemo(() => segmentList(model.lines,project,w,h),[model,project,w,h]);
   const dots = useMemo(()=>model.markers.filter(marker=>marker.kind==='gate'||marker.kind==='station'||marker.kind==='ship')
     .map(marker=>({...project(marker.position),color:marker.kind==='gate'?'#9e96f4':'#92d3f5'}))
-    .filter(point=>point.x>=0&&point.x<=w&&point.y>=0&&point.y<=h),[model,project,w,h]);
+    .filter(point=>!point.clipped&&point.x>=0&&point.x<=w&&point.y>=0&&point.y<=h),[model,project,w,h]);
 
   useEffect(() => {
     if (!visible || !size.w || !size.h) return;
@@ -217,9 +236,9 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
     return () => {cancelAnimationFrame(frame);document.removeEventListener('visibilitychange',paint);};
   },[mode,geometry,dots,size,visible,resetRender]);
 
-  const shipPoint = track && plan ? project(model.locate(track.position)) : undefined;
-  const facing = track?.heading && shipPoint ? project(model.locate(track.heading)) : undefined;
-  const heading = facing && shipPoint ? Math.atan2(facing.y-shipPoint.y,facing.x-shipPoint.x) * 180 / Math.PI + 45 : 12;
+  const shipPoint = visibleTrack && plan ? project(model.locate(visibleTrack.position)) : undefined;
+  const facing = visibleTrack?.heading && shipPoint ? project(model.locate(visibleTrack.heading)) : undefined;
+  const heading = navigating ? -45 : facing && shipPoint ? Math.atan2(facing.y-shipPoint.y,facing.x-shipPoint.x) * 180 / Math.PI + 45 : 12;
   const activeSource = model.markers.find(m => m.body?.id === pickup.bodyId && m.kind === 'body');
   const portPin = activeSource ? project(activeSource.position) : undefined;
   const markerScale = w < 520 ? .62 : w < 740 ? .84 : 1;
@@ -233,8 +252,8 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
   const labelBounds:ScreenBounds[]=[];
   const compactChart = w < 560;
   for (const marker of bodyMarkers) {
-    const {x,y,z}=project(marker.position);
-    if(!inFrame(x,y))continue;
+    const {x,y,z,clipped}=project(marker.position);
+    if(clipped || !inFrame(x,y))continue;
     const priority=bodyOrder(marker.id)<2;
     if(level>=2&&!priority&&markerCenters.some(point=>Math.hypot(x-point.x,y-point.y)<19))continue;
     visibleBodies.add(marker.id);
@@ -258,17 +277,23 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
   const selectedScaleName = t(selectedScale);
   const gateName = (id: string) => id.replace(/-(?:active-)?exit$|-active$/,'');
   const changeLevel = (next: number) => {setLevel(next);setView(BASE);setFollow(false);setPopover(null);};
+  const chooseScene = (next:'map'|'navigation')=>{setScene(next);setView(BASE);setFollow(false);setPopover(null);};
+  const changeZoom = (factor:number)=>navigating?setView(current=>({...current,zoom:clamp(current.zoom*factor,.68,1.75)})):zoom(factor);
   const layerLabels: Record<keyof typeof layers,Message> = {lanes:'layerLanes',ships:'shipLayer',hazards:'layerHazards',gates:'layerGates'};
+  const laneConditions:RouteCondition[]=['slow','congested','severe','closed'];
+  const usedConditions=new Set([...plan?.legs.map(leg=>leg.condition)??[],...plan?.branches?.map(branch=>branch.condition)??[]]);
 
-  return <section className="star-map" aria-label={t('map')} ref={region} data-map-mode={mode}>
+  return <section className="star-map" aria-label={t('map')} ref={region} data-map-mode={mode}
+    data-map-scene={navigating?'navigation':plan?'top-down':'explore'}
+    data-route-conditions={laneConditions.filter(condition=>usedConditions.has(condition)).join(' ')}>
     <div className="chart-space" />
     <canvas key={attempt} ref={surface} className={'map-canvas ' + (mode === '3d' ? '' : 'canvas-hidden')} aria-hidden="true" />
     <canvas ref={fallback} className={'map-canvas ' + (mode === '2d' ? '' : 'canvas-hidden')} aria-hidden="true" />
     <div className="chart-hit" data-testid="chart-gesture" ref={input} role="img" aria-label={t('chartDesc')}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} onContextMenu={e=>e.preventDefault()} />
     {model.markers.map((marker,index) => {
-      const {x,y,z} = project(marker.position);
-      if (!inFrame(x,y)) return null;
+      const {x,y,z,clipped} = project(marker.position);
+      if (clipped || !inFrame(x,y)) return null;
       const style = {left:x,top:y,zIndex:Math.round(12 + clamp(z,-1,1)*3)} as CSSProperties;
       if (marker.kind === 'ship') return <span key={marker.id} className="map-marker nearby-ship" style={style} title={t('shipLayer')}><Navigation size={13}/></span>;
       if (marker.kind === 'hazard') return <span key={marker.id} className="map-marker hazard-marker" style={{...style,'--zone-size':(marker.radius ?? .07) * Math.min(w / 2.5,h / 1.87) * view.zoom * 2 + 'px'} as CSSProperties}
@@ -276,6 +301,8 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
       if (marker.kind === 'gate') return <button key={marker.id+index} className="map-marker gate-marker" style={style} type="button" onClick={()=>onGate(gateName(marker.id))} title={gateName(marker.id)}
         aria-label={t('gate') + ' ' + gateName(marker.id)}><CircleDot size={17}/></button>;
       if (marker.kind === 'station') return <span key={marker.id} className="map-marker station-marker" style={style} title={t('station')}><Satellite size={14}/></span>;
+      if (marker.kind === 'waypoint') return <span key={marker.id} className="map-marker corridor-waypoint"
+        style={{...style,color:LINE_STYLES[routeStyle(marker.condition)].color}} title={marker.phase?t(marker.phase):t('directions')}/>;
       if (!visibleBodies.has(marker.id)) return null;
       const artSize = Math.round(Math.max(11,(marker.size ?? 27) * markerScale * clamp(view.zoom,.65,1.6) * clamp(1+z*.14,.7,1.3)));
       const name = body(marker.body);
@@ -290,15 +317,20 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
     {portPin && !plan && inFrame(portPin.x,portPin.y) && <button type="button" className="map-pickup" style={{left:portPin.x,top:portPin.y}} onClick={()=>onBody(pickup.bodyId)}>
       <span className="map-pin-icon"><MapPin size={15}/></span><span><small>{t('pickup')}</small><strong>{names(pickup.names)}</strong></span>
     </button>}
-    {plan && plan.legs.length > 0 && [plan.legs[0].from,plan.legs[plan.legs.length-1].to].map((item,index) => {
+    {!navigating && plan && plan.legs.length > 0 && [plan.legs[0].from,plan.legs[plan.legs.length-1].to].map((item,index) => {
       const p = project(model.locate(item));
       if (!inFrame(p.x,p.y)) return null;
       return <span key={index} className={'map-marker endpoint '+(index ? 'endpoint-end' : '')} style={{left:p.x,top:p.y}} title={t(index ? 'dropoff' : 'pickup')}><MapPin size={14}/></span>;
     })}
-    {shipPoint && inFrame(shipPoint.x,shipPoint.y) && <span className={'map-marker tracking-ship ' + (track?.phase === 'jumping' ? 'ship-jump' : '')}
+    {shipPoint && inFrame(shipPoint.x,shipPoint.y) && <span className={'map-marker tracking-ship ' + (visibleTrack?.phase === 'jumping' ? 'ship-jump' : '')}
       style={{left:shipPoint.x,top:shipPoint.y}} title={t('activeShip')}><Navigation size={19} style={{transform:'rotate('+heading+'deg)'}} /></span>}
+    {navigating&&navTrack&&<div className="nav-hud">
+      <small>{t(track?'phaseNow':'navPreview')}</small><strong>{t(navTrack.phase)}</strong>
+      {navTrack.speedKmS!==undefined&&<span>{n(navTrack.speedKmS,2)} {t('kilometersPerSecond')}</span>}
+      {(track || navTrack.speedKmS===undefined)&&<span>{t('remainingTime')} · {duration(navTrack.remainingMinutes)}</span>}
+    </div>}
     <div className="map-top">
-      <div className="map-title">
+      <div className="map-title-stack"><div className="map-title">
         <div className="map-kicker"><Compass size={15}/><span>{t('map')}</span></div>
         <button type="button" aria-expanded={popover === 'scale'} className="map-scale" onClick={()=>setPopover(popover === 'scale' ? null : 'scale')} aria-label={t('mapScale')}>
           <span>{selectedScaleName}</span><span className="down-chevron" />
@@ -307,6 +339,11 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
           {SCALES.map((value,index)=><button type="button" key={value} className={index === level ? 'selected' : ''} onClick={()=>changeLevel(index)}>{t(value)}{index===level && <CircleDot size={13}/>}</button>)}
         </div>}
       </div>
+      {plan&&<div className="map-scene-switch" role="group" aria-label={t('sceneMode')}>
+        <button type="button" aria-pressed={!navigating} onClick={()=>chooseScene('map')}><MapIcon size={14}/>{t('routeMap')}</button>
+        <button type="button" aria-pressed={navigating} disabled={mode!=='3d'}
+          title={mode!=='3d'?t('mapFallback'):undefined} onClick={()=>chooseScene('navigation')}><Navigation size={14}/>{t('navScene')}</button>
+      </div>}</div>
       <div className="map-top-actions">
         <button type="button" className={'traffic-pill '+(traffic.event === 'normal' ? '' : 'traffic-alert')} onClick={onTraffic}><span />{t(traffic.event === 'normal' ? 'normalShort' : 'trafficShort')}</button>
         <LayerButton label={t('mapLayers')} onClick={()=>setPopover(popover === 'layers' ? null : 'layers')} pressed={popover === 'layers'}><Layers3 size={17}/></LayerButton>
@@ -317,22 +354,24 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
     </div>
     <div className="map-right-controls">
       <div className="map-control-group">
-        <LayerButton label={t('zoomIn')} onClick={()=>zoom(1.31)}><Plus size={19}/></LayerButton>
-        <LayerButton label={t('zoomOut')} onClick={()=>zoom(.765)}><Minus size={19}/></LayerButton>
+        <LayerButton label={t('zoomIn')} onClick={()=>changeZoom(1.31)}><Plus size={19}/></LayerButton>
+        <LayerButton label={t('zoomOut')} onClick={()=>changeZoom(.765)}><Minus size={19}/></LayerButton>
       </div>
-      <LayerButton label={t('rotate')} onClick={()=>{setFollow(false);setView(v=>({...v,yaw:v.yaw+.32,pitch:v.pitch+.12}));}}><Compass size={18}/></LayerButton>
+      {!navigating&&<LayerButton label={t('rotate')} onClick={()=>{setFollow(false);setView(v=>({...v,yaw:v.yaw+.32,pitch:v.pitch+.12}));}}><Compass size={18}/></LayerButton>}
       <LayerButton label={t('recenter')} onClick={()=>changeLevel(desiredLevel)}><LocateFixed size={18}/></LayerButton>
-      {track && <LayerButton label={t(follow?'following':'follow')} pressed={follow} onClick={()=>{setView(BASE);setFollow(!follow);}}><Crosshair size={17}/></LayerButton>}
+      {track && !navigating && <LayerButton label={t(follow?'following':'follow')} pressed={follow} onClick={()=>{setView(BASE);setFollow(!follow);}}><Crosshair size={17}/></LayerButton>}
     </div>
     <div className="map-bottom">
       <div className={'map-legend '+(keyOpen?'key-open':'')}>
         <button type="button" onClick={()=>setKeyOpen(!keyOpen)} aria-expanded={keyOpen}><Waypoints size={15}/>{t('legend')}</button>
         <ul>
           <li><i className="legend-route"/>{t('safeLine')}</li><li><i className="legend-wormhole"/>{t('gateLine')}</li><li><i className="legend-hazard"/>{t('hazardLine')}</li>
+          {plan&&laneConditions.filter(condition=>keyOpen||usedConditions.has(condition)).map(condition=>
+            <li key={condition}><i className="legend-condition" style={{borderColor:LINE_STYLES[routeStyle(condition)].color}}/>{t(conditionLabels[condition])}</li>)}
         </ul>
       </div>
       <div className="map-meta">
-        <span className="map-scale-caption">{t(MAP_KEYS[level])}</span>
+        <span className="map-scale-caption">{t(!navigating&&plan?'phaseScale':MAP_KEYS[level])}</span>
         <span className="scale-ruler" />
         {lost && quality !== '2d'
           ? <button type="button" className="map-mode" onClick={()=>{setAttempt(i=>i+1);setLost(false);}} aria-label={t('reloadMap')} title={t('mapFallback')}><RotateCw size={12}/>{t('map2d')}</button>
