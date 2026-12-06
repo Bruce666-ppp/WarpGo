@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { DEFAULT_PORT } from './data/catalog.ts';
+import { DEFAULT_IMMERSION, type Immersion } from './data/immersion.ts';
 import { ECONOMY, SERVICES } from './data/economy.ts';
 import { dispatch } from './engines/dispatch.ts';
 import { advanceTrip, liveIncident, replanTrip, simulateSpeed } from './engines/simulation.ts';
@@ -17,6 +18,7 @@ export interface Data {
   speed: Speed;
   sound: boolean;
   liveIncidents?: boolean;
+  immersion?: Immersion;
   ledger: Transaction[];
   couponAvailable: boolean;
   trips: Trip[];
@@ -150,6 +152,9 @@ export async function topUp(amount: number): Promise<StoreIssue> {
   });
   return result;
 }
+
+export const setImmersion = (settings: Partial<Immersion>) =>
+  change(state=>({...state,immersion:{...DEFAULT_IMMERSION,...state.immersion,...settings}}));
 
 export const setPreferences = (settings: Partial<Pick<Data,'lang'|'languageChosen'|'nickname'|'home'|'quality'|'speed'|'sound'|'liveIncidents'>>) =>
   change(state => {

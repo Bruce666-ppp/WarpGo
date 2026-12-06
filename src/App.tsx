@@ -2,8 +2,10 @@ import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, use
 import { Bell, CalendarDays, ChevronDown, CircleHelp, Globe2, Languages, MapPin, Orbit, Pause, Play, ReceiptText, Ship, Star, UserRound } from 'lucide-react';
 import { DEFAULT_PORT,getBody,PLANCK,solarEpoch } from './data/catalog.ts';
 import { ECONOMY } from './data/economy.ts';
+import { DEFAULT_IMMERSION } from './data/immersion.ts';
 import { loadExtendedCatalog } from './engines/astronomy.ts';
 import { computeRoutes } from './engines/compute.ts';
+import { createFlightAudio } from './engines/flightAudio.ts';
 import type { RouteResults } from './engines/routing.ts';
 import { replayPlan,statusTrack,trackPlan } from './engines/simulation.ts';
 import { I18n,makeI18n,useI18n } from './i18n.ts';
@@ -18,6 +20,8 @@ import { Picker,type PickerProps } from './components/Picker.tsx';
 import { HomeRide,QuotePanel,ShipPicker } from './components/RidePanel.tsx';
 import { CaptainDetails,TripPanel } from './components/TripPanel.tsx';
 import { GateDialog,TrafficDialog } from './components/Traffic.tsx';
+import { flightFeedback,flightScene } from './map/flightState.ts';
+import versionInfo from '../package.json' with {type:'json'};
 
 const StarMap = lazy(()=>import('./components/StarMap.tsx').then(module=>({default:module.StarMap})));
 const TABS = ['ride','reserve','trips','account'] as const;
@@ -134,6 +138,7 @@ function WarpGo({data}: {data:Data}) {
   const historicalPlan=useMemo(()=>playedTrip?replayPlan(playedTrip):undefined,[playedTrip]);
   const shownTrip=tab==='ride'&&!replay&&active?.id!==mutedTrip?active:undefined;
   const visibleMap=tab==='ride'||tab==='reserve';
+  const immersion=useMemo(()=>({...DEFAULT_IMMERSION,...data.immersion}),[data.immersion]);
   const workingArea=useRef<HTMLElement>(null);
   const panel=useRef<HTMLElement>(null);
   const drag=useRef<{y:number;size:number;min:number;max:number;moved:boolean}|undefined>(undefined);
@@ -196,6 +201,7 @@ function WarpGo({data}: {data:Data}) {
     return ()=>clearTimeout(timer);
   },[toast]);
   const beepContext=useRef<AudioContext|null>(null);
+  const ambient=useRef<ReturnType<typeof createFlightAudio>|null>(null);
   const previousStatus=useRef(active?.status);
   useEffect(()=>{
     if(data.sound && active?.status!==previousStatus.current && ['boarding','arrived','paid'].includes(active?.status??'')) {
@@ -212,9 +218,17 @@ function WarpGo({data}: {data:Data}) {
     }
     previousStatus.current=active?.status;
   },[data.sound,active?.status]);
-  function enableSound() {
-    if(!data.sound)return;
-    try {beepContext.current??=new AudioContext();void beepContext.current.resume();} catch {}
+  useEffect(()=>()=>{
+    ambient.current?.dispose();
+    void beepContext.current?.close().catch(()=>{});
+  },[]);
+  function enableSound(enabled=data.sound) {
+    if(!enabled || beepContext.current?.state==='running')return;
+    try {
+      beepContext.current??=new AudioContext();
+      ambient.current??=createFlightAudio(beepContext.current);
+      void beepContext.current.resume().catch(()=>{});
+    } catch {}
   }
 
   const reserve=tab==='reserve';
@@ -279,6 +293,17 @@ function WarpGo({data}: {data:Data}) {
   const plotTrack=replay&&historicalPlan?trackPlan(historicalPlan,replay.minute):tracked;
   const plotFrom=playedTrip?.from??shownTrip?.from??data.port;
   const plotTo=playedTrip?.to??shownTrip?.to??destination;
+  useEffect(()=>{
+    const update=()=>{
+      if(!ambient.current)return;
+      const playing=data.sound&&!!tracked&&shownTrip?.status==='traveling'&&!document.hidden;
+      const scene=playing?flightScene(tracked,shownTrip.status,data.traffic.event):undefined;
+      const feedback=scene&&tracked&&shownTrip?flightFeedback(tracked,scene,shownTrip.service,shownTrip.speed,shownTrip.status):undefined;
+      ambient.current.update(feedback?.intensity??0,immersion.ambientVolume,scene==='transit',playing);
+    };
+    update();document.addEventListener('visibilitychange',update);
+    return ()=>document.removeEventListener('visibilitychange',update);
+  },[tracked,shownTrip,data.sound,data.traffic.event,immersion.ambientVolume]);
   function openTraffic(){setDialog({key:'traffic'});}
   function changeClass(value:Service) {setService(value);setPassengers(clampPassengers(value,passengers));setCompare(false);close();}
   function openAccount(key:'language'|'wallet'|'favorites'|'home'|'help'|'sources'|'about'|'reset'|'share'){
@@ -313,8 +338,10 @@ function WarpGo({data}: {data:Data}) {
     drag.current=undefined;
   }
   const mapView={pickup:plotFrom,destination:plotTo,plan:plotPlan,track:plotTrack,quality:data.quality,catalogRevision,
-    traffic:data.traffic,visible:visibleMap,onBody:chooseBody,onTraffic:openTraffic,onGate:(id:string)=>setDialog({key:'gate',id})};
-  return <div className="app-shell" onPointerUp={enableSound}>
+    trip:shownTrip,service:playedTrip?.service??shownTrip?.service??service,playback:shownTrip?.speed??data.speed,
+    replayPlaying:replay?.playing,immersion,traffic:data.traffic,visible:visibleMap,onBody:chooseBody,onTraffic:openTraffic,
+    onGate:(id:string)=>setDialog({key:'gate',id})};
+  return <div className="app-shell" onPointerUp={()=>enableSound()}>
     <Header data={data} tab={tab} go={go} wallet={()=>setDialog({key:'wallet'})} language={()=>setDialog({key:'language'})}/>
     {!online&&<div className="offline-banner" role="status">{t('offline')}</div>}
     {!hasStorage()&&<div className="offline-banner" role="alert">{t('noStorage')}</div>}
@@ -327,7 +354,7 @@ function WarpGo({data}: {data:Data}) {
         <div className="ride-panel-content">
           {playedTrip&&replay ? <ReplayControls trip={playedTrip} minute={replay.minute} playing={replay.playing}
             setMinute={minute=>setReplay({...replay,minute})} setPlaying={playing=>setReplay(current=>current?{...current,playing}:current)} close={()=>setReplay(undefined)}/>
-          : shownTrip ? <TripPanel key={shownTrip.id} trip={shownTrip} track={tracked} now={Math.max(now,shownTrip.stageAt)}
+          : shownTrip ? <TripPanel key={shownTrip.id} trip={shownTrip} track={tracked} traffic={data.traffic} now={Math.max(now,shownTrip.stageAt)}
             onBill={()=>showBill(replayPlan(shownTrip),shownTrip)} onCaptain={()=>setDialog({key:'captain',id:shownTrip.id})}
             onCancel={()=>setDialog({key:'cancel',id:shownTrip.id})} onTraffic={openTraffic} onClose={startDraft} onWallet={()=>setDialog({key:'wallet'})}/>
           : destination ? <QuotePanel pickup={data.port} to={destination} searchPickup={()=>pick('pickup')} searchDrop={()=>pick('dropoff')}
@@ -349,7 +376,7 @@ function WarpGo({data}: {data:Data}) {
       </div>
     </main>
     {tab==='trips'&&<OrdersPage trips={data.trips} open={trip=>setDialog({key:'order',id:trip.id})} onRide={()=>go('ride')}/>}
-    {tab==='account'&&<AccountPage data={data} open={openAccount} goTrips={()=>go('trips')} install={()=>void requestInstall()}/>}
+    {tab==='account'&&<AccountPage data={data} open={openAccount} goTrips={()=>go('trips')} install={()=>void requestInstall()} activateSound={()=>enableSound(true)}/>}
     {dialog?.key==='share'&&<ShareDialog close={close}/>}
     {toast&&<div className="toast" role="status"><Star size={15}/>{toast}</div>}
     {dialog?.key==='picker'&&<Picker key={dialog.mode+'/'+(dialog.bodyId??'')} mode={dialog.mode} bodyId={dialog.bodyId} close={close} data={data}
@@ -390,7 +417,7 @@ function WarpGo({data}: {data:Data}) {
             <li><a href="https://simbad.cds.unistra.fr/simbad/" target="_blank" rel="noreferrer">CDS SIMBAD</a></li>
             <li><a href="https://ssd.jpl.nasa.gov/astro_par.html" target="_blank" rel="noreferrer">NASA / JPL Astrodynamics</a></li>
             <li><a href={PLANCK.url} target="_blank" rel="noreferrer">{PLANCK.title}</a></li></ul></>}
-        {dialog.key==='about'&&<><h3>WarpGo 2.0.0</h3><p>{t('tagline')}</p><p>{t('aboutText')}</p></>}
+        {dialog.key==='about'&&<><h3>WarpGo {versionInfo.version}</h3><p>{t('tagline')}</p><p>{t('aboutText')}</p></>}
         {dialog.key==='install'&&<p>{t('installHint')}</p>}
         {dialog.key==='reset'&&<><p>{t('resetConfirm')}</p><button type="button" className="danger-button" onClick={async()=>{
           await resetSimulation();setMutedTrip(undefined);clearDraft();go('ride');

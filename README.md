@@ -12,14 +12,21 @@
 
 WarpGo is a mobile-first interstellar ride-hailing simulator. Start at Hong Kong Interstellar Spaceport on Earth, pick a destination, compare routes and ship classes, and request a ride. Track the ship through departure, transit and docking, then pay in simulated Galactic Credits (GCR). The public demo opens in a browser and requires no account or installation.
 
-<img src="docs/route-overview.png" alt="WarpGo mobile top-down route map from Earth to Mars" width="245"> <img src="docs/navigation.png" alt="WarpGo mobile 3D chase view of a Moon ride" width="245">
+<img src="docs/route-overview.png" alt="WarpGo mobile top-down route map from Earth to Mars" width="220"> <img src="docs/navigation.png" alt="WarpGo 3D chase view during orbital flight" width="220"> <img src="docs/wormhole-flight.png" alt="WarpGo in a wormhole during an Andromeda ride" width="220">
+
+## 2.1 · Immersive navigation
+
+- Riders reported that pinching the map could zoom the entire phone interface. The chart now handles pan, pinch, rotation and anchored double-tap across the map surface, including celestial markers. Browser zoom remains available elsewhere on the page.
+- Riders reported that the 3D backdrop felt stationary. A perspective camera now follows the modeled track through a distant sky, moving bodies and nearby corridor traffic. Motion and effects respond to simulated flight speed and acceleration, with the playback multiplier handled separately.
+- Switch among passenger, ship chase, 3D corridor navigation, free look, global chart and 2D route views during a ride. The same order drives all views, from boarding through docking. Wormhole visuals follow the current jump's queue, transit and exit.
+- **Account → Immersive flight** controls the background, speed lines, camera shake, trails, wormhole intensity, sound volume, auto-follow, reduced motion and low power. Trip sounds are opt-in and generated with Web Audio. The system reduced-motion preference also applies. [Mobile verification](docs/TEST_REPORT.md)
 
 ## Features
 
 - Search a bilingual catalogue of planets, stars, galaxies and deep-space destinations. Select pickup and drop-off spaceports, or use orbital observation stations around destinations such as Sagittarius A*.
-- Compare recommended, fastest, lowest-fare and lower-risk routes. Inspect the phase timeline and orbital speeds, switch between a top-down map and 3D chase view, or compare a wormhole itinerary with all-conventional travel.
+- Compare recommended, fastest, lowest-fare and lower-risk routes. Inspect the phase timeline, orbital speeds, lane changes and upcoming gates, or compare a wormhole itinerary with all-conventional travel.
 - Book a ship, board, track the evolving ETA and route, then pay and rate the flight. Reservations, saved places, trip replay, wallet history and in-progress rides are saved on the device.
-- Switch between Traditional Chinese and English. Use touch to pan, pinch and rotate the chart. Account settings include sharing, a demo QR code, graphics quality and optional live traffic events. Canvas 2D keeps search, ride planning and payment available if WebGL fails.
+- Switch between Traditional Chinese and English. Account settings include sharing, a demo QR code, graphics quality and optional live traffic events. Canvas 2D keeps search, ride planning and payment available during a WebGL interruption.
 
 ## Orbital navigation and traffic
 
@@ -46,4 +53,4 @@ Push to `main` to run the **Publish WarpGo** workflow. It runs the engine tests 
 
 ## Model scope
 
-Solar System locations come from a fixed JPL Horizons snapshot, and the orbital model uses local two-body approximations. The chart magnifies short orbital arcs for readability. Spaceports, lanes, traffic, safety margins, travel times, faster-than-light propulsion, wormholes and the GCR economy are part of the simulation. Hardware performance and installation on physical iOS and Android devices remain unverified. [Data sources and assumptions](docs/ASTRONOMY.md) · [MIT license](LICENSE)
+Solar System locations come from a fixed JPL Horizons snapshot, and the orbital model uses local two-body approximations. The chart magnifies short orbital arcs, and the 3D view adjusts apparent scale for readability. Spaceports, traffic, wormholes, faster-than-light propulsion and the GCR economy are simulated. Black-hole lensing is an illustrative sky distortion. Hardware performance and installation on physical iOS and Android devices remain unverified. [Data sources and assumptions](docs/ASTRONOMY.md) · [MIT license](LICENSE)

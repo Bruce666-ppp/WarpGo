@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointer } from 'react';
-import { CircleDot, Compass, Crosshair, Layers3, LocateFixed, Map as MapIcon, MapPin, Minus, Navigation, Plus, Radio, RotateCw, Satellite, Ship, TriangleAlert, Waypoints } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { ChevronDown, CircleDot, Compass, Crosshair, Layers3, LocateFixed, Map as MapIcon, MapPin, Minus, Navigation, Plus, Radio, RotateCw, Satellite, TriangleAlert, Waypoints } from 'lucide-react';
 import { SOLAR_IDS } from '../data/catalog.ts';
+import type { Immersion } from '../data/immersion.ts';
 import { clamp } from '../engines/geometry.ts';
-import { trackPlan, type Track } from '../engines/simulation.ts';
+import { statusTrack, trackPlan, type Track } from '../engines/simulation.ts';
 import { useI18n, type Message } from '../i18n.ts';
 import { levelFor, LINE_STYLES, modelFor, projection, routeStyle, type View } from '../map/model.ts';
-import { chaseProjection, navigationModel } from '../map/navigation.ts';
+import { bindChartGestures, chartTransform, type Gesture } from '../map/gestures.ts';
+import { CAMERA_VIEWS, flightRate, flightScene, isRideCamera, type CameraView } from '../map/flightState.ts';
+import type { FlightFrame } from '../map/flightRenderer.ts';
 import type { createRenderer, ChartDot, Segment } from '../map/webgl.ts';
-import type { Plan, Port, Quality, RouteCondition, Traffic } from '../types.ts';
+import type { Plan, Port, Quality, RouteCondition, Service, Speed, Traffic, Trip } from '../types.ts';
 import { BodyArt } from './BodyArt.tsx';
 import { conditionLabels } from './FlightPhases.tsx';
 
@@ -16,6 +19,10 @@ type ScreenBounds = { left:number; right:number; top:number; bottom:number };
 const BASE: View = {zoom:1,x:0,y:0,yaw:0,pitch:0};
 const SCALES = ['scale0','scale1','scale2','scale3','scale4','scale5','scale6','scale7'] as const;
 const MAP_KEYS = ['scaleUnit0','scaleUnit1','scaleUnit2','scaleUnit3','scaleUnit4','scaleUnit5','scaleUnit6','scaleUnit7'] as const;
+const CAMERA_LABELS:Record<CameraView,Message>={
+  passenger:'cameraPassenger',chase:'cameraChase',navigation:'cameraNavigation',free:'cameraFree',
+  overview:'cameraOverview',map:'routeMap',
+};
 
 function LayerButton({label,children,onClick,pressed}: {label:string;children:React.ReactNode;onClick:()=>void;pressed?:boolean}) {
   return <button className="map-control" type="button" title={label} aria-label={label} aria-pressed={pressed} onClick={onClick}>{children}</button>;
@@ -63,13 +70,14 @@ function drawFallback(canvas: HTMLCanvasElement, width: number,height: number, s
 }
 interface Props {
   pickup: Port; destination?: Port; plan?: Plan; track?: Track; quality: Quality; traffic: Traffic;
+  trip?:Trip; service:Service; playback:Speed; replayPlaying?:boolean; immersion:Immersion;
   catalogRevision: number;
   visible: boolean; onBody: (id: string) => void; onTraffic: ()=>void; onGate: (id: string)=>void;
 }
-export function StarMap({pickup,destination,plan,track,quality,traffic,visible,onBody,onTraffic,onGate,catalogRevision}: Props) {
-  const {t,body,names,duration,n} = useI18n();
+export function StarMap({pickup,destination,plan,track,quality,traffic,visible,onBody,onTraffic,onGate,catalogRevision,
+  trip,service,playback,replayPlaying,immersion}: Props) {
+  const {t,body,names,duration,n,dist} = useI18n();
   const region = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLDivElement>(null);
   const fallback = useRef<HTMLCanvasElement>(null);
   const surface = useRef<HTMLCanvasElement>(null);
   const object = useRef<Renderer | null>(null);
@@ -80,17 +88,24 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
   const [view,setView] = useState(BASE);
   const [level,setLevel] = useState(() => levelFor(pickup,destination,plan));
   const [layers,setLayers] = useState({lanes:true,ships:true,hazards:true,gates:true});
-  const [popover,setPopover] = useState<'scale'|'layers'|null>(null);
+  const [popover,setPopover] = useState<'scale'|'layers'|'camera'|null>(null);
   const [keyOpen,setKeyOpen] = useState(false);
   const [follow,setFollow] = useState(false);
-  const [scene,setScene] = useState<'map'|'navigation'>('map');
-  const navigating = !!plan && mode==='3d' && scene==='navigation';
-  const fingers = useRef(new Map<number,{x:number;y:number}>());
+  const [scene,setScene] = useState<CameraView>('map');
+  const [systemReduced,setSystemReduced]=useState(()=>matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const navigating = !!plan && mode==='3d' && isRideCamera(scene);
   const wasTracking = useRef(false);
-  const gesture = useRef<{distance:number;angle:number;x:number;y:number} | null>(null);
   const desiredLevel = levelFor(pickup,destination,plan);
-  const activeView = useRef({level,view});
-  activeView.current = {level,view};
+  const lastCamera=useRef<CameraView>('chase');
+  const reduced=systemReduced||immersion.reducedMotion;
+  const low=immersion.lowPower||quality==='low'||(quality==='auto'&&((navigator.hardwareConcurrency||4)<=4||
+    ((navigator as Navigator & {deviceMemory?:number}).deviceMemory??8)<=4));
+  useEffect(()=>{
+    const query=matchMedia('(prefers-reduced-motion: reduce)');
+    const change=()=>setSystemReduced(query.matches);
+    query.addEventListener('change',change);
+    return ()=>query.removeEventListener('change',change);
+  },[]);
 
   useEffect(() => {
     const wrapper = region.current;
@@ -121,6 +136,7 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
     setMode('2d');
     setLost(true);
   },[]);
+  const restoreRender=useCallback(()=>{setLost(false);setMode('3d');},[]);
   useEffect(() => {
     let disposed = false;
     if (quality !== '2d') {
@@ -130,7 +146,7 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
       import('../map/webgl.ts').then(({createRenderer}) => {
         if (disposed || !surface.current) return;
         try {
-          object.current = createRenderer(surface.current,low,resetRender);
+          object.current = createRenderer(surface.current,low,resetRender,restoreRender);
           setMode('3d');
         } catch {
           if (!disposed) resetRender();
@@ -142,64 +158,14 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
       object.current?.dispose();
       object.current = null;
     };
-  },[quality,attempt,resetRender]);
+  },[quality,attempt,resetRender,restoreRender]);
 
-  const zoom = useCallback((factor: number) => {
-    const active = activeView.current;
-    const scale = active.view.zoom * factor;
-    if (scale < .64 && active.level < 7) {
-      setLevel(active.level + 1);setView({...BASE,zoom:1.10,yaw:active.view.yaw,pitch:active.view.pitch});
-    } else if (scale > 1.9 && active.level > 0) {
-      setLevel(active.level - 1);setView({...BASE,zoom:.91,yaw:active.view.yaw,pitch:active.view.pitch});
-    } else setView(previous => ({...previous,zoom:clamp(previous.zoom * factor,.55,4)}));
-  },[]);
   useEffect(() => {
-    const hit = input.current;
-    const wheel = (e: WheelEvent) => {e.preventDefault();zoom(e.deltaY < 0 ? 1.13 : .88);};
-    hit?.addEventListener('wheel',wheel,{passive:false});
-    return () => hit?.removeEventListener('wheel',wheel);
-  },[zoom]);
-  useEffect(() => {
-    if (track && !wasTracking.current) setFollow(!!plan && plan.referenceLy >= .01);
+    if (track && !wasTracking.current) setFollow(!!plan && immersion.autoFollow && plan.referenceLy >= .01);
+    if (!immersion.autoFollow) setFollow(false);
     if (!track) setFollow(false);
     wasTracking.current = !!track;
-  },[!!track,!!plan]);
-
-  function down(event: ReactPointer<HTMLDivElement>) {
-    if (event.button !== 0 && event.button !== 2 && event.pointerType !== 'touch') return;
-    if(navigating)setScene('map');
-    setFollow(false);
-    event.currentTarget.setPointerCapture(event.pointerId);
-    fingers.current.set(event.pointerId,{x:event.clientX,y:event.clientY});
-    gesture.current = null;
-  }
-  function move(event: ReactPointer<HTMLDivElement>) {
-    const previous = fingers.current.get(event.pointerId);
-    if (!previous) return;
-    const point = {x:event.clientX,y:event.clientY};
-    fingers.current.set(event.pointerId,point);
-    if (fingers.current.size > 1) {
-      const [a,b] = [...fingers.current.values()];
-      const latest = {distance:Math.hypot(a.x-b.x,a.y-b.y),angle:Math.atan2(b.y-a.y,b.x-a.x),x:(a.x+b.x)/2,y:(a.y+b.y)/2};
-      const previousGesture = gesture.current;
-      if (previousGesture) {
-        if (previousGesture.distance > 5) zoom(clamp(latest.distance / previousGesture.distance,.76,1.25));
-        let angular = latest.angle - previousGesture.angle;
-        if (Math.abs(angular) > Math.PI) angular -= Math.sign(angular) * Math.PI * 2;
-        setView(view => ({...view,yaw:view.yaw-angular,x:view.x+latest.x-previousGesture.x,y:view.y+latest.y-previousGesture.y}));
-      }
-      gesture.current = latest;
-      return;
-    }
-    const dx = point.x - previous.x, dy = point.y - previous.y;
-    const rotate = event.shiftKey || (event.buttons & 2);
-    setView(v => rotate ? {...v,yaw:v.yaw+dx*.01,pitch:v.pitch+dy*.013}
-      : {...v,x:clamp(v.x+dx,-size.w*3,size.w*3),y:clamp(v.y+dy,-size.h*3,size.h*3)});
-  }
-  function up(event: ReactPointer<HTMLDivElement>) {
-    fingers.current.delete(event.pointerId);
-    gesture.current = null;
-  }
+  },[!!track,!!plan,immersion.autoFollow]);
 
   const previewTrack=useMemo(()=>{
     if(!plan)return undefined;
@@ -209,21 +175,46 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
     return trackPlan(plan,time);
   },[plan]);
   const navTrack=track??previewTrack;
-  const routeOverview=useMemo(()=>modelFor(level,pickup,destination,plan,layers),[level,pickup,destination,plan,layers,catalogRevision]);
-  const navModel=useMemo(()=>navigating&&plan&&navTrack?navigationModel(plan,navTrack,layers):undefined,[navigating,plan,navTrack,layers]);
-  const model=navModel??routeOverview;
-  const visibleTrack=navModel?navTrack:track;
-  const focused = !navModel && follow && track ? model.locate(track.position) : undefined;
+  const model=useMemo(()=>modelFor(scene==='overview'?Math.max(2,desiredLevel):level,pickup,destination,plan,layers),
+    [scene==='overview',desiredLevel,level,pickup,destination,plan,layers,catalogRevision]);
+  const visibleTrack=!navigating&&trip&&track?statusTrack(trip,Date.now()):track;
+  const focused = !navigating && follow && visibleTrack ? model.locate(visibleTrack.position) : undefined;
   const w = size.w || 720, h = size.h || 520;
-  const project = useMemo(() => navModel?chaseProjection(w,h,view.zoom)
-    : projection(w,h,plan?{...view,pitch:0}:view,focused),[w,h,view,focused,!!navModel,!!plan]);
-  const geometry = useMemo(() => segmentList(model.lines,project,w,h),[model,project,w,h]);
-  const dots = useMemo(()=>model.markers.filter(marker=>marker.kind==='gate'||marker.kind==='station'||marker.kind==='ship')
+  const handleGesture=useRef<(gesture:Gesture)=>void>(()=>{});
+  handleGesture.current=(gesture)=>{
+    if(navigating) {
+      const dx=gesture.to.x-gesture.from.x,dy=gesture.to.y-gesture.from.y;
+      const observing=gesture.fingers>0&&(gesture.fingers===1||Math.abs(gesture.roll)>.015);
+      if(observing){setScene('free');setFollow(false);}
+      setView(current=>{
+        const zoom=clamp(current.zoom*gesture.factor,.60,2);
+        const anchored=chartTransform(current,{...gesture,to:gesture.from,roll:0,factor:zoom/current.zoom},w,h);
+        return {...anchored,yaw:current.yaw+(observing&&gesture.fingers===1?dx*.009:0)+gesture.roll,
+          pitch:clamp(current.pitch+(observing&&gesture.fingers===1?dy*.009:0),-1.2,1.2)};
+      });
+      return;
+    }
+    setFollow(false);
+    setView(current=>{
+      const offset=focused?projection(w,h,{...current,x:0,y:0,pitch:plan?0:current.pitch})(focused):null;
+      const base=offset?{...current,x:current.x+w/2-offset.x,y:current.y+h/2-offset.y}:current;
+      return gesture.rotate && gesture.fingers===1
+        ? {...base,yaw:base.yaw+(gesture.to.x-gesture.from.x)*.01,pitch:clamp(base.pitch+(gesture.to.y-gesture.from.y)*.013,-1.25,1.25)}
+        : chartTransform(base,gesture,w,h);
+    });
+  };
+  useEffect(()=>{
+    const chart=region.current;
+    if(chart)return bindChartGestures(chart,gesture=>handleGesture.current(gesture));
+  },[]);
+  const project = useMemo(() => projection(w,h,plan?{...view,pitch:0}:view,focused),[w,h,view,focused,!!plan]);
+  const geometry = useMemo(() => navigating?[]:segmentList(model.lines,project,w,h),[model,project,w,h,navigating]);
+  const dots = useMemo(()=>navigating?[]:model.markers.filter(marker=>marker.kind==='gate'||marker.kind==='station'||marker.kind==='ship')
     .map(marker=>({...project(marker.position),color:marker.kind==='gate'?'#9e96f4':'#92d3f5'}))
-    .filter(point=>!point.clipped&&point.x>=0&&point.x<=w&&point.y>=0&&point.y<=h),[model,project,w,h]);
+    .filter(point=>!point.clipped&&point.x>=0&&point.x<=w&&point.y>=0&&point.y<=h),[model,project,w,h,navigating]);
 
   useEffect(() => {
-    if (!visible || !size.w || !size.h) return;
+    if (!visible || navigating || !size.w || !size.h) return;
     const paint = () => {
       if (document.hidden) return;
       if (mode === '3d' && object.current) {
@@ -234,11 +225,71 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
     const frame = requestAnimationFrame(paint);
     document.addEventListener('visibilitychange',paint);
     return () => {cancelAnimationFrame(frame);document.removeEventListener('visibilitychange',paint);};
-  },[mode,geometry,dots,size,visible,resetRender]);
+  },[mode,geometry,dots,size,visible,navigating,resetRender]);
+
+  const flight=useRef<FlightFrame|null>(null);
+  const playing=trip?.status==='traveling'||trip?.status==='approaching'||!!replayPlaying;
+  flight.current=navigating&&plan&&navTrack&&isRideCamera(scene)?
+    {plan,track:navTrack,status:trip?.status,pickup,destination,service,playback,traffic,view:scene,control:view,
+      settings:immersion,reduced,low,layers,playing}:null;
+  const live=useRef<Trip|undefined>(trip);
+  live.current=trip&&track?trip:undefined;
+  const bounds=useRef({w,h});
+  bounds.current={w,h};
+  const wakeFlight=useRef(()=>{});
+  useEffect(()=>{
+    if(!visible||!navigating)return;
+    let frame=0,last=0,expires=0,reported=0;
+    const paint=(time:number)=>{
+      frame=0;
+      const current=flight.current,renderer=object.current;
+      if(!current||!renderer||document.hidden)return;
+      if(!last||time-last>=(current.low?37:23)) {
+        last=time;
+        const latest=live.current;
+        const sampled=latest?statusTrack(latest,Date.now()):current.track;
+        try {
+          const result=renderer.renderFlight(bounds.current.w,bounds.current.h,{...current,track:sampled},time);
+          if(result&&(time-reported>=85||region.current?.dataset.flightFrame!==result.scene)) {
+            const element=region.current;
+            if(element) {
+              element.dataset.flightFrame=result.scene;
+              element.dataset.flightFlow=result.flow.toFixed(3);
+              element.dataset.flightHeading=result.heading.toFixed(4);
+              element.dataset.flightShips=String(result.ships);
+              element.dataset.flightBeacons=String(result.beacons);
+              element.dataset.flightJump=result.jump.toFixed(3);
+              element.dataset.flightRings=String(result.rings);
+              element.dataset.flightBodies=result.bodies;
+              element.dataset.flightPaint=time.toFixed(0);
+            }
+            reported=time;
+          }
+        } catch {resetRender();return;}
+      }
+      if(current.playing||time<expires)frame=requestAnimationFrame(paint);
+    };
+    const wake=()=>{
+      if(document.hidden){cancelAnimationFrame(frame);frame=0;return;}
+      expires=performance.now()+650;
+      if(!frame)frame=requestAnimationFrame(paint);
+    };
+    wakeFlight.current=wake;wake();
+    let active=true;
+    void object.current?.prepareFlight().then(()=>{if(active)wake();}).catch(()=>{if(active)resetRender();});
+    document.addEventListener('visibilitychange',wake);
+    return ()=>{
+      active=false;
+      cancelAnimationFrame(frame);
+      wakeFlight.current=()=>{};
+      document.removeEventListener('visibilitychange',wake);
+    };
+  },[navigating,visible,resetRender]);
+  useEffect(()=>{wakeFlight.current();},[view,scene,navTrack,immersion,traffic,layers,reduced,w,h]);
 
   const shipPoint = visibleTrack && plan ? project(model.locate(visibleTrack.position)) : undefined;
   const facing = visibleTrack?.heading && shipPoint ? project(model.locate(visibleTrack.heading)) : undefined;
-  const heading = navigating ? -45 : facing && shipPoint ? Math.atan2(facing.y-shipPoint.y,facing.x-shipPoint.x) * 180 / Math.PI + 45 : 12;
+  const heading = facing && shipPoint ? Math.atan2(facing.y-shipPoint.y,facing.x-shipPoint.x) * 180 / Math.PI + 45 : 12;
   const activeSource = model.markers.find(m => m.body?.id === pickup.bodyId && m.kind === 'body');
   const portPin = activeSource ? project(activeSource.position) : undefined;
   const markerScale = w < 520 ? .62 : w < 740 ? .84 : 1;
@@ -276,22 +327,44 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
   const selectedScale = level === 1 && !SOLAR_IDS.includes(pickup.bodyId) ? 'scaleOtherSystem' : SCALES[level];
   const selectedScaleName = t(selectedScale);
   const gateName = (id: string) => id.replace(/-(?:active-)?exit$|-active$/,'');
-  const changeLevel = (next: number) => {setLevel(next);setView(BASE);setFollow(false);setPopover(null);};
-  const chooseScene = (next:'map'|'navigation')=>{setScene(next);setView(BASE);setFollow(false);setPopover(null);};
-  const changeZoom = (factor:number)=>navigating?setView(current=>({...current,zoom:clamp(current.zoom*factor,.68,1.75)})):zoom(factor);
+  const changeLevel = (next: number) => {setLevel(next);setScene('map');setView(BASE);setFollow(false);setPopover(null);};
+  const chooseScene = (next:CameraView)=>{
+    if(isRideCamera(next) && next!=='free')lastCamera.current=next;
+    if(isRideCamera(next)!==navigating) setView(BASE);
+    else if(next==='free')setView(current=>({...current,yaw:0,pitch:0}));
+    setScene(next);setFollow(false);setPopover(null);
+  };
+  const resetView=()=>{setLevel(desiredLevel);setView(BASE);setFollow(false);setPopover(null);};
+  const locateHere=()=>{
+    if(navigating){chooseScene(lastCamera.current);setView(BASE);return;}
+    const frame=projection(w,h,BASE)(model.locate(visibleTrack?.position??pickup.position));
+    setFollow(false);setView({...BASE,x:w/2-frame.x,y:h/2-frame.y});
+  };
+  const toggleFollow=()=>{
+    if(navigating){chooseScene(scene==='free'?lastCamera.current:'free');return;}
+    setView(BASE);setFollow(!follow);setPopover(null);
+  };
+  const changeZoom = (factor:number)=>setView(current=>({...current,zoom:clamp(current.zoom*factor,navigating?.60:.43,navigating?2:5)}));
   const layerLabels: Record<keyof typeof layers,Message> = {lanes:'layerLanes',ships:'shipLayer',hazards:'layerHazards',gates:'layerGates'};
   const laneConditions:RouteCondition[]=['slow','congested','severe','closed'];
   const usedConditions=new Set([...plan?.legs.map(leg=>leg.condition)??[],...plan?.branches?.map(branch=>branch.condition)??[]]);
+  const rate=navTrack?flightRate(navTrack,trip?.status):undefined;
+  const phaseScene=navTrack?flightScene(navTrack,trip?.status,traffic.event):undefined;
+  const navSpeed=navTrack?.phase==='jumping'?t('tunnelProgress')+' '+n((navTrack.jumpProgress??0)*100)+'%'
+    :rate&&(rate.fictional?dist(rate.lyPerMinute)+t('perMinute'):n(rate.kmPerSecond,2)+' '+t('kilometersPerSecond'));
+  const tracking=navigating?scene!=='free':follow;
 
   return <section className="star-map" aria-label={t('map')} ref={region} data-map-mode={mode}
-    data-map-scene={navigating?'navigation':plan?'top-down':'explore'}
+    data-map-zoom={view.zoom.toFixed(4)} data-map-yaw={view.yaw.toFixed(4)}
+    data-map-scene={navigating?'navigation':scene==='overview'?'overview':plan?'top-down':'explore'}
+    data-camera-view={navigating||scene==='overview'?scene:'map'} data-flight-scene={navigating?phaseScene:undefined}
+    data-motion={reduced?'reduced':'standard'} data-graphics={low?'low':'auto'}
     data-route-conditions={laneConditions.filter(condition=>usedConditions.has(condition)).join(' ')}>
     <div className="chart-space" />
     <canvas key={attempt} ref={surface} className={'map-canvas ' + (mode === '3d' ? '' : 'canvas-hidden')} aria-hidden="true" />
     <canvas ref={fallback} className={'map-canvas ' + (mode === '2d' ? '' : 'canvas-hidden')} aria-hidden="true" />
-    <div className="chart-hit" data-testid="chart-gesture" ref={input} role="img" aria-label={t('chartDesc')}
-      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} onContextMenu={e=>e.preventDefault()} />
-    {model.markers.map((marker,index) => {
+    <div className="chart-hit" data-testid="chart-gesture" role="img" aria-label={t('chartDesc')}/>
+    {!navigating&&model.markers.map((marker,index) => {
       const {x,y,z,clipped} = project(marker.position);
       if (clipped || !inFrame(x,y)) return null;
       const style = {left:x,top:y,zIndex:Math.round(12 + clamp(z,-1,1)*3)} as CSSProperties;
@@ -322,7 +395,7 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
       if (!inFrame(p.x,p.y)) return null;
       return <span key={index} className={'map-marker endpoint '+(index ? 'endpoint-end' : '')} style={{left:p.x,top:p.y}} title={t(index ? 'dropoff' : 'pickup')}><MapPin size={14}/></span>;
     })}
-    {shipPoint && inFrame(shipPoint.x,shipPoint.y) && <span className={'map-marker tracking-ship ' + (visibleTrack?.phase === 'jumping' ? 'ship-jump' : '')}
+    {!navigating && shipPoint && inFrame(shipPoint.x,shipPoint.y) && <span className={'map-marker tracking-ship ' + (visibleTrack?.phase === 'jumping' ? 'ship-jump' : '')}
       style={{left:shipPoint.x,top:shipPoint.y}} title={t('activeShip')}><Navigation size={19} style={{transform:'rotate('+heading+'deg)'}} /></span>}
     <div className="map-top">
       <div className="map-title-stack"><div className="map-title">
@@ -335,9 +408,19 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
         </div>}
       </div>
       {plan&&<div className="map-scene-switch" role="group" aria-label={t('sceneMode')}>
-        <button type="button" aria-pressed={!navigating} onClick={()=>chooseScene('map')}><MapIcon size={14}/>{t('routeMap')}</button>
+        <button type="button" aria-pressed={!navigating&&scene!=='overview'} onClick={()=>chooseScene('map')}><MapIcon size={14}/>{t('routeMap')}</button>
         <button type="button" aria-pressed={navigating} disabled={mode!=='3d'}
-          title={mode!=='3d'?t('mapFallback'):undefined} onClick={()=>chooseScene('navigation')}><Navigation size={14}/>{t('navScene')}</button>
+          title={mode!=='3d'?t('mapFallback'):undefined} onClick={()=>chooseScene(immersion.autoFollow?lastCamera.current:'free')}><Navigation size={14}/>{t('navScene')}</button>
+        <button className="camera-menu-button" type="button" aria-expanded={popover==='camera'} title={t('cameraView')}
+          aria-label={t('cameraView')} onClick={()=>setPopover(popover==='camera'?null:'camera')}><ChevronDown size={15}/></button>
+        {popover==='camera'&&<div className="map-popover camera-popover" aria-label={t('cameraView')}>
+          {CAMERA_VIEWS.map(option=><button type="button" key={option} disabled={mode!=='3d'&&isRideCamera(option)}
+            className={scene===option?'selected':undefined} aria-pressed={scene===option} onClick={()=>chooseScene(option)}>
+            {t(CAMERA_LABELS[option])}{scene===option&&<CircleDot size={13}/>}</button>)}
+          <button type="button" onClick={resetView}>{t('resetMapView')}<RotateCw size={13}/></button>
+          {(track||navigating)&&<button type="button" aria-pressed={tracking} onClick={toggleFollow}>
+            {t(tracking?'following':'follow')}<Crosshair size={14}/></button>}
+        </div>}
       </div>}</div>
       <div className="map-top-actions">
         <button type="button" className={'traffic-pill '+(traffic.event === 'normal' ? '' : 'traffic-alert')} onClick={onTraffic}
@@ -347,6 +430,7 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
         <LayerButton label={t('mapLayers')} onClick={()=>setPopover(popover === 'layers' ? null : 'layers')} pressed={popover === 'layers'}><Layers3 size={17}/></LayerButton>
         {popover === 'layers' && <div className="map-popover layers-popover">
           {(Object.keys(layers) as (keyof typeof layers)[]).map(key=><label key={key}><input type="checkbox" checked={layers[key]} onChange={e=>setLayers({...layers,[key]:e.target.checked})}/>{t(layerLabels[key])}</label>)}
+          {!plan&&<button type="button" onClick={resetView}>{t('resetMapView')}<RotateCw size={13}/></button>}
         </div>}
       </div>
     </div>
@@ -356,8 +440,8 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
         <LayerButton label={t('zoomOut')} onClick={()=>changeZoom(.765)}><Minus size={19}/></LayerButton>
       </div>
       {!navigating&&<LayerButton label={t('rotate')} onClick={()=>{setFollow(false);setView(v=>({...v,yaw:v.yaw+.32,pitch:v.pitch+.12}));}}><Compass size={18}/></LayerButton>}
-      <LayerButton label={t('recenter')} onClick={()=>changeLevel(desiredLevel)}><LocateFixed size={18}/></LayerButton>
-      {track && !navigating && <LayerButton label={t(follow?'following':'follow')} pressed={follow} onClick={()=>{setView(BASE);setFollow(!follow);}}><Crosshair size={17}/></LayerButton>}
+      <LayerButton label={t('recenter')} onClick={locateHere}><LocateFixed size={18}/></LayerButton>
+      {track && !navigating && <LayerButton label={t(follow?'following':'follow')} pressed={follow} onClick={toggleFollow}><Crosshair size={17}/></LayerButton>}
     </div>
     <div className="map-bottom">
       <div className={'map-legend '+(keyOpen?'key-open':'')}>
@@ -369,9 +453,9 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
         </ul>
       </div>
       {navigating&&navTrack&&<div className="nav-hud">
-        <small>{t(track?'phaseNow':'navPreview')}</small><strong>{t(navTrack.phase)}</strong>
-        {navTrack.speedKmS!==undefined&&<span>{n(navTrack.speedKmS,2)} {t('kilometersPerSecond')}</span>}
-        {(track || navTrack.speedKmS===undefined)&&<span>{t('remainingTime')} · {duration(navTrack.remainingMinutes)}</span>}
+        <small>{t(track?'phaseNow':'navPreview')}</small><strong>{t(phaseScene==='warp'?'warpCruise':navTrack.phase)}</strong>
+        {navSpeed&&<span>{navSpeed}{navTrack.leg?.corridor?' · '+navTrack.leg.corridor:''}</span>}
+        {track&&<span>{t('remainingTime')} · {duration(navTrack.remainingMinutes)}</span>}
       </div>}
       <div className="map-meta">
         <span className="map-scale-caption">{t(!navigating&&plan?'phaseScale':MAP_KEYS[level])}</span>
@@ -381,6 +465,6 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
           : <span className="map-mode"><Radio size={12}/>{t(mode==='3d'?'map3d':'map2d')}</span>}
       </div>
     </div>
-    {track?.phase === 'jumping' && <div className="jump-wash" aria-hidden="true" />}
+    {!navigating&&track?.phase === 'jumping'&&!reduced&&immersion.jumpEffects>0&&<div className="jump-wash" aria-hidden="true" />}
   </section>;
 }

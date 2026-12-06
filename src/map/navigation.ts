@@ -5,16 +5,30 @@ import { legPath } from '../engines/trajectory.ts';
 import type { Plan, Vec } from '../types.ts';
 import { routeStyle, type Line, type Model, type Point } from './model.ts';
 
-export function navigationModel(plan: Plan,track: Track,show={lanes:true,gates:true,hazards:true}): Model {
-  const index=Math.min(plan.legs.length-1,track.legIndex);
+export function flightHeading(plan:Plan,track:Track):Vec {
+  const index=Math.max(0,Math.min(plan.legs.length-1,track.legIndex));
   const current=plan.legs[index];
-  const area=current?.motion?.terminal;
+  if(current?.gateId) {
+    const exit=track.phase==='recovery';
+    const endpoint=exit?plan.legs[index+1]?.to:plan.legs[index-1]?.from;
+    if(endpoint) {
+      const tangent=exit?sub(endpoint,track.position):sub(track.position,endpoint);
+      if(norm(tangent)>1e-22)return unit(tangent);
+    }
+  }
   let heading=sub(track.heading??current?.to??track.position,track.position);
   if(norm(heading)<1e-22) {
     const neighbor=plan.legs.slice(index+1).find(leg=>!leg.gateId && leg.distanceLy>0);
     heading=neighbor?sub(legPath(neighbor)[1],neighbor.from):current?sub(current.to,current.from):[0,1,0];
   }
-  const forward=unit(heading);
+  return norm(heading)>0?unit(heading):[0,1,0];
+}
+
+export function navigationModel(plan: Plan,track: Track,show={lanes:true,gates:true,hazards:true}): Model {
+  const index=Math.min(plan.legs.length-1,track.legIndex);
+  const current=plan.legs[index];
+  const area=current?.motion?.terminal;
+  const forward=flightHeading(plan,track);
   const well=current?.motion?.gravity;
   const upHint=well && area ? unit(sub(track.position,well.center)) : [0,0,1] as Vec;
   const crossTrack=cross(forward,upHint);

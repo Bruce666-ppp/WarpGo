@@ -45,6 +45,9 @@ async function create(options={}) {
   currentPage=page;
   page.setDefaultTimeout(15000);
   page.on('pageerror',error=>errors.push(error.message));
+  page.on('console',message=>{
+    if(message.type()==='error'&&message.text().includes('THREE.WebGLProgram'))errors.push(message.text());
+  });
   const response=await page.goto(base);
   assert.equal(response?.status(),200,'The homepage is publicly available');
   await page.getByRole('heading',{name:'下一站，去哪裡？'}).waitFor();
@@ -57,6 +60,23 @@ const status=(page,key)=>page.locator('[data-order-status="'+key+'"]');
 const press=(locator,touch)=>touch?locator.tap():locator.click();
 const travelNav=(page,name)=>page.locator('nav:visible').getByRole('link',{name,exact:true});
 const active=db=>db.trips.find(trip=>trip.id===db.activeId);
+const chart=page=>page.locator('.star-map');
+const rendered=(page,scene)=>page.locator('[data-map-scene="navigation"][data-flight-frame="'+scene+'"]');
+const startOf=(trip,index)=>trip.plan.boarding+trip.plan.legs.slice(0,index).reduce((sum,leg)=>sum+leg.duration,0);
+async function showCamera(page,name,value) {
+  await button(page,'飛行視角').tap();
+  await page.locator('.camera-popover').getByRole('button',{name,exact:true}).tap();
+  await page.locator('[data-camera-view="'+value+'"]').waitFor();
+}
+async function frameAt(page,trip,minute,scene) {
+  const previous=Number(await chart(page).getAttribute('data-flight-paint'));
+  await page.clock.setFixedTime(new Date(trip.stageAt+(minute-trip.minute)*60_000/trip.speed));
+  await rendered(page,scene).waitFor();
+  await page.waitForFunction(({scene,previous})=>{
+    const map=document.querySelector('.star-map');
+    return map?.dataset.flightScene===scene && Number(map.dataset.flightPaint)>previous;
+  },{scene,previous});
+}
 async function pickBody(page,{query,title,port,pickup=false,touch=false}) {
   await press(button(page,pickup?'選擇上船點':'選擇下船點'),touch);
   await dialog(page).getByRole('textbox',{name:'搜尋',exact:true}).fill(query);
@@ -106,7 +126,7 @@ async function checkNavigationLayout(page) {
     const box=selector=>document.querySelector(selector).getBoundingClientRect();
     const map=box('.star-map'),hud=box('.nav-hud');
     const overlap=(a,b)=>a.left<b.right && a.right>b.left && a.top<b.bottom && a.bottom>b.top;
-    const controls=['.map-title-stack','.map-top-actions','.map-legend','.map-right-controls'];
+    const controls=['.map-title-stack','.map-top-actions','.map-legend','.map-right-controls','.ride-panel'];
     return {
       size:innerWidth+'×'+innerHeight,
       hudVisible:hud.width>0 && hud.left>=map.left && hud.right<=map.right && hud.top>=map.top && hud.bottom<=map.bottom,
@@ -174,7 +194,8 @@ try {
     assert.equal(await timeline.locator('[data-route-phase="capture"]').count(),1);
     await page.locator('[data-map-mode="3d"][data-map-scene="top-down"]').waitFor();
     await button(page,'3D 領航').tap();
-    await page.locator('[data-map-scene="navigation"]').waitFor();
+    await rendered(page,'orbit').waitFor();
+    await page.waitForTimeout(350);
     await page.screenshot({path:'test-results/warpgo-navigation.png'});
     await requestRide(page,true);
     await page.locator('[data-map-scene="navigation"]').waitFor();
@@ -187,6 +208,72 @@ try {
       .first().waitFor({state:'attached'});
     await payAndRate(page,true);
     assert.equal((await state(page)).port.bodyId,'moon');
+    await context.close();
+  });
+  await stage('Immersive Mars phases, all six views, acceleration and foreground recovery',async()=>{
+    const {page,context}=await create(mobile(390,844));
+    await pickBody(page,{query:'Mars',title:'火星',port:'奧林帕斯太空港',touch:true});
+    await page.locator('[data-map-mode="3d"]').waitFor();
+    await button(page,'3D 領航').tap();
+    await rendered(page,'orbit').waitFor();
+    await button(page,'呼叫飛船').tap();
+    await status(page,'boarding').waitFor();
+    await rendered(page,'boarding').waitFor();
+    assert.equal(Number(await chart(page).getAttribute('data-flight-flow')),0);
+    await button(page,'確認登船').tap();
+    await status(page,'traveling').waitFor();
+    await page.getByLabel('模擬速度',{exact:true}).selectOption('1');
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('warpgo-v1'))?.speed===1);
+    const trip=active(await state(page));
+    const phase=async(name,fraction,visual)=>{
+      const i=trip.plan.legs.findIndex(leg=>leg.motion?.phase===name);
+      assert.ok(i>=0,name);
+      await frameAt(page,trip,startOf(trip,i)+trip.plan.legs[i].duration*fraction,visual);
+    };
+    const sizeOf=async id=>Number((await chart(page).getAttribute('data-flight-bodies'))?.split(',')
+      .find(item=>item.startsWith(id+':'))?.split(':')[1]??0);
+    await phase('launch',.22,'launch');
+    const earlyFlow=Number(await chart(page).getAttribute('data-flight-flow'));
+    const earthNear=await sizeOf('earth'),marsFar=await sizeOf('mars');
+    await phase('launch',.91,'launch');
+    assert.ok(Number(await chart(page).getAttribute('data-flight-flow'))>earlyFlow);
+    await phase('orbitalInsertion',.42,'orbit');
+    const heading=await chart(page).getAttribute('data-flight-heading');
+    await phase('orbitalRaise',.79,'orbit');
+    assert.notEqual(await chart(page).getAttribute('data-flight-heading'),heading);
+    await page.screenshot({path:'test-results/warpgo-orbital-flight.png'});
+    for(const [name,value] of [
+      ['乘客第一人稱','passenger'],['3D 航道導航','navigation'],['自由觀察','free'],
+      ['全局星圖','overview'],['2D 路線','map'],['飛船追蹤視角','chase'],
+    ]) await showCamera(page,name,value);
+    await rendered(page,'orbit').waitFor();
+    const after=active(await state(page));
+    assert.equal(after.id,trip.id);
+    assert.equal(after.status,'traveling');
+    assert.deepEqual(after.plan.legs,trip.plan.legs);
+    await phase('cruise',.53,'cruise');
+    assert.ok(await sizeOf('earth')<earthNear);
+    await phase('approach',.55,'arrival');
+    assert.ok(await sizeOf('mars')>marsFar);
+    const arrivalIntensity=Number(await chart(page).getAttribute('data-flight-flow'));
+    await phase('deceleration',.88,'arrival');
+    assert.ok(Number(await chart(page).getAttribute('data-flight-flow'))<arrivalIntensity);
+    await page.screenshot({path:'test-results/warpgo-mars-approach.png'});
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    const paused=await chart(page).getAttribute('data-flight-paint');
+    await page.waitForTimeout(350);
+    assert.equal(await chart(page).getAttribute('data-flight-paint'),paused);
+    await page.evaluate(()=>{
+      Reflect.deleteProperty(document,'hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForFunction(previous=>Number(document.querySelector('.star-map').dataset.flightPaint)>previous,Number(paused));
+    await rendered(page,'arrival').waitFor();
+    assert.equal(active(await state(page)).id,trip.id);
+    await settleRide(page,true);
     await context.close();
   });
   await stage('B, H, I · Earth → Mars touch flight, pickup edit, reload and idempotent payment',async()=>{
@@ -246,13 +333,20 @@ try {
     const {page,context}=await create(mobile(393,852));
     await pickBody(page,{query:'Sgr A*',title:'人馬座 A\\*',port:'銀心外環觀測站',touch:true});
     await page.getByRole('radio',{name:/^最快抵達/}).check();
+    await page.locator('[data-map-mode="3d"]').waitFor();
+    await button(page,'3D 領航').tap();
     await requestRide(page,true);
-    const plan=active(await state(page)).quote;
+    await page.getByLabel('模擬速度',{exact:true}).selectOption('1');
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('warpgo-v1'))?.speed===1);
+    const trip=active(await state(page)),plan=trip.quote;
     assert.equal(plan.rejected.zoneId,'sgr-a');
     assert.ok(plan.detourLy>0);
     for(const leg of plan.legs.filter(leg=>!leg.gateId)) for(const zone of plan.zones) {
       assert.ok(pathClearance(zone.center,legPath(leg))>zone.radius);
     }
+    const detour=plan.legs.findIndex(leg=>leg.motion?.phase==='detour');
+    assert.ok(detour>=0);
+    await frameAt(page,trip,startOf(trip,detour)+plan.legs[detour].duration*.53,'hazard');
     await settleRide(page,true);
     assert.equal((await state(page)).port.bodyId,'sgr-a');
     await context.close();
@@ -298,9 +392,42 @@ try {
     assert.equal((await state(page)).port.bodyId,'m31');
     await context.close();
   });
+  await stage('Immersive wormhole approach, transit, exit and fare consistency',async()=>{
+    const {page,context}=await create(mobile(430,932));
+    await pickBody(page,{query:'M31',title:'仙女座星系',port:'仙女座中央太空港',touch:true});
+    await page.getByRole('radio',{name:/^最快抵達/}).check();
+    await page.locator('[data-map-mode="3d"]').waitFor();
+    await button(page,'3D 領航').tap();
+    await rendered(page,'orbit').waitFor();
+    await requestRide(page,true);
+    await page.getByLabel('模擬速度',{exact:true}).selectOption('1');
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('warpgo-v1'))?.speed===1);
+    const trip=active(await state(page));
+    const gateIndex=trip.plan.legs.findLastIndex(leg=>leg.gateId);
+    assert.ok(gateIndex>0 && trip.quote.fare.tolls.length>=2);
+    const gate=trip.plan.legs[gateIndex],entry=startOf(trip,gateIndex),duration=gate.duration-gate.waiting;
+    await frameAt(page,trip,entry+gate.waiting*.49,'gate');
+    await page.getByTestId('flight-gate').getByText(new RegExp(gate.gateId)).waitFor();
+    await frameAt(page,trip,entry+gate.waiting+duration*.24,'transit');
+    const progress=Number(await chart(page).getAttribute('data-flight-jump'));
+    assert.ok(progress>0 && Number(await chart(page).getAttribute('data-flight-rings'))>10);
+    await frameAt(page,trip,entry+gate.waiting+duration*.65,'transit');
+    assert.ok(Number(await chart(page).getAttribute('data-flight-jump'))>progress);
+    await page.screenshot({path:'test-results/warpgo-wormhole-flight.png'});
+    await frameAt(page,trip,entry+gate.waiting+duration*.92,'exit');
+    assert.equal(Number(await chart(page).getAttribute('data-flight-rings')),0);
+    assert.equal(active(await state(page)).quote.fare.total,trip.quote.fare.total);
+    await settleRide(page,true);
+    const done=await state(page);
+    assert.equal(done.port.bodyId,'m31');
+    assert.equal(done.ledger.filter(item=>item.type==='payment').length,1);
+    await context.close();
+  });
   await stage('G · Corridor congestion changes map color, warning and in-flight ETA',async()=>{
     const {page,context}=await create(mobile(390,844));
     await pickBody(page,{query:'Mars',title:'火星',port:'奧林帕斯太空港',touch:true});
+    await page.locator('[data-map-mode="3d"]').waitFor();
+    await button(page,'3D 領航').tap();
     await requestRide(page,true);
     await page.getByLabel('模擬速度',{exact:true}).selectOption('1');
     const before=active(await state(page));
@@ -314,6 +441,11 @@ try {
     assert.ok(after.rerouteDeltaMinutes>0);
     assert.ok(after.plan.minutes>before.plan.minutes);
     assert.equal(after.quote.fare.total,before.quote.fare.total);
+    const hold=after.plan.legs.findIndex(leg=>leg.delayMinutes>0);
+    assert.ok(hold>=0);
+    await frameAt(page,after,startOf(after,hold)+after.plan.legs[hold].delayMinutes*.32,'traffic');
+    assert.equal(Number(await chart(page).getAttribute('data-flight-flow')),0);
+    assert.ok(Number(await chart(page).getAttribute('data-flight-ships'))>0);
     await context.close();
   });
   await stage('Quasar 3C 273 comoving distance, large fare and simulated top-up',async()=>{
@@ -368,12 +500,67 @@ try {
     assert.equal(await page.locator('html').getAttribute('lang'),'zh-Hant');
     await context.close();
   });
+  await stage('Immersion settings in both languages, reduced motion and low-power booking',async()=>{
+    const {page,context}=await create(mobile(375,667));
+    await page.evaluate(()=>{
+      const NativeAudio=AudioContext;
+      window.warpgoAudioContexts=0;
+      window.AudioContext=class extends NativeAudio{
+        constructor(...args){super(...args);window.warpgoAudioContexts++;}
+      };
+    });
+    await travelNav(page,'我的').tap();
+    await page.getByText('沉浸式航行',{exact:true}).tap();
+    for(const name of ['動態宇宙背景','星際速度線','相機輕微震動','引擎尾跡','自動跟隨飛船','低動態模式','低效能模式']) {
+      assert.ok(await page.getByRole('switch',{name,exact:true}).isVisible());
+    }
+    assert.equal(await page.evaluate(()=>window.warpgoAudioContexts),0);
+    await page.getByRole('combobox',{name:'蟲洞特效強度',exact:true}).selectOption('2');
+    await page.getByRole('slider',{name:/背景音效音量/}).press('End');
+    await page.getByRole('switch',{name:'低效能模式',exact:true}).tap();
+    await page.getByRole('switch',{name:'低動態模式',exact:true}).tap();
+    await page.getByRole('switch',{name:'行程音效',exact:true}).tap();
+    await page.waitForFunction(()=>{
+      const data=JSON.parse(localStorage.getItem('warpgo-v1'));
+      return data.sound&&data.immersion.lowPower&&data.immersion.reducedMotion;
+    });
+    assert.equal(await page.evaluate(()=>window.warpgoAudioContexts),1);
+    const preferences=(await state(page)).immersion;
+    assert.equal(preferences.jumpEffects,2);
+    assert.equal(preferences.ambientVolume,100);
+    await button(page,'選擇顯示語言').tap();
+    await button(dialog(page),'English').tap();
+    await page.getByRole('heading',{name:'My WarpGo',exact:true}).waitFor();
+    for(const name of ['Dynamic space background','Speed lines','Light camera shake','Engine trails',
+      'Automatically follow ship','Reduced motion','Low-power mode']) {
+      assert.ok(await page.getByRole('switch',{name,exact:true}).isVisible());
+    }
+    await page.getByRole('switch',{name:'Trip sounds',exact:true}).tap();
+    await page.getByRole('switch',{name:'Reduced motion',exact:true}).tap();
+    await page.waitForFunction(()=>{
+      const data=JSON.parse(localStorage.getItem('warpgo-v1'));
+      return !data.sound&&!data.immersion.reducedMotion;
+    });
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await button(page,'Choose display language').tap();
+    await button(dialog(page),'繁體中文').tap();
+    await travelNav(page,'搭船').tap();
+    await page.locator('[data-graphics="low"][data-motion="reduced"]').waitFor();
+    await pickBody(page,{query:'Moon',title:'月球',port:'靜海太空港',touch:true});
+    await page.locator('[data-map-mode="3d"]').waitFor();
+    await button(page,'3D 領航').tap();
+    await requestRide(page,true);
+    await settleRide(page,true);
+    assert.equal((await state(page)).port.bodyId,'moon');
+    await context.close();
+  });
   await stage('WebGL context loss, Canvas 2D fallback and trip access',async()=>{
     const {page,context}=await create();
     await page.locator('[data-map-mode="3d"]').waitFor();
     const forced=await page.locator('.map-canvas').first().evaluate(canvas=>{
       const renderer=canvas.getContext('webgl2')??canvas.getContext('webgl');
       const lose=renderer?.getExtension('WEBGL_lose_context');
+      window.warpgoContextTest=lose;
       lose?.loseContext();
       return !!lose;
     });
@@ -383,14 +570,24 @@ try {
     assert.ok(await button(page,'3D 領航').isDisabled());
     await requestRide(page);
     await settleRide(page);
+    await page.evaluate(()=>window.warpgoContextTest.restoreContext());
+    await page.locator('[data-map-mode="3d"]').waitFor();
     await context.close();
   });
-  await stage('Touch pan, pinch, rotation, and draggable ride sheet',async()=>{
+  await stage('Native Chromium map-only pinch, anchored double tap, rotation and sheet isolation',async()=>{
     const {page,context}=await create(mobile(390,844));
     await page.locator('[data-map-mode]').waitFor();
     const cdp=await context.newCDPSession(page);
     const touch=async (type,points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points.map(([x,y,id])=>({x,y,id}))});
     const marker=page.locator('.planet-earth');
+    const dimensions=()=>page.evaluate(()=>{
+      const rects=['.topbar','.wallet-button','.ride-panel','.mobile-nav'].map(selector=>{
+        const {width,height}=document.querySelector(selector).getBoundingClientRect();
+        return [width,height];
+      });
+      return {scale:visualViewport.scale,rects};
+    });
+    const uiBefore=await dimensions();
     const markerMoved=previous=>page.waitForFunction(oldStyle=>{
       const newStyle=document.querySelector('.planet-earth')?.getAttribute('style');
       return Boolean(newStyle && newStyle!==oldStyle);
@@ -401,20 +598,66 @@ try {
     await touch('touchEnd',[]);
     await markerMoved(before);
     const panned=await marker.getAttribute('style');
-    await touch('touchStart',[[56,220,1],[115,219,2]]);
-    await touch('touchMove',[[51,220,1],[122,220,2]]);
-    await touch('touchMove',[[43,225,1],[136,231,2]]);
+    const world=await marker.boundingBox();
+    const x=Math.round(world.x+world.width/2),y=Math.round(world.y+world.height/2);
+    const zoomBefore=Number(await chart(page).getAttribute('data-map-zoom'));
+    await touch('touchStart',[[x,y,1]]);
+    await touch('touchStart',[[x,y,1],[x-64,y-9,2]]);
+    await page.waitForTimeout(60);
+    assert.equal(Number(await chart(page).getAttribute('data-map-zoom')),zoomBefore,'Adding a finger rebases the gesture');
+    await touch('touchMove',[[x+14,y-14,1],[x-85,y+11,2]]);
+    await touch('touchMove',[[x+31,y-28,1],[x-109,y+30,2]]);
     await touch('touchEnd',[]);
-    await markerMoved(panned);
-    const rotated=await marker.getAttribute('style');
+    await page.waitForFunction(zoom=>Number(document.querySelector('.star-map').dataset.mapZoom)>zoom*1.24,zoomBefore);
+    assert.notEqual(await marker.getAttribute('style'),panned);
+    assert.ok(Math.abs(Number(await chart(page).getAttribute('data-map-yaw')))>.05);
+    assert.deepEqual(await dimensions(),uiBefore,'Map gestures must leave the entire page at its original scale and size');
+    const beforeTap=Number(await chart(page).getAttribute('data-map-zoom'));
+    const hit=await page.evaluate(()=>{
+      const box=document.querySelector('.star-map').getBoundingClientRect();
+      for(let y=box.top+55;y<box.bottom-45;y+=16)for(let x=box.left+25;x<box.right-30;x+=17) {
+        if(document.elementFromPoint(x,y)?.getAttribute('data-testid')==='chart-gesture')return {x,y};
+      }
+      return null;
+    });
+    assert.ok(hit);
+    await page.touchscreen.tap(hit.x,hit.y);
+    await page.touchscreen.tap(hit.x,hit.y);
+    await page.waitForFunction(zoom=>Number(document.querySelector('.star-map').dataset.mapZoom)>zoom, beforeTap);
+    assert.deepEqual(await dimensions(),uiBefore);
+    const afterTap=await chart(page).getAttribute('data-map-zoom');
+    const rotated=await chart(page).getAttribute('data-map-yaw');
     await button(page,'旋轉星圖').tap();
-    await markerMoved(rotated);
+    assert.notEqual(await chart(page).getAttribute('data-map-yaw'),rotated);
     const handle=await page.locator('.sheet-handle').boundingBox();
     const initial=(await page.locator('.ride-panel').boundingBox()).height;
     await touch('touchStart',[[Math.round(handle.width/2),Math.round(handle.y+10),1]]);
     await touch('touchMove',[[Math.round(handle.width/2),Math.round(handle.y-64),1]]);
     await touch('touchEnd',[]);
     await page.waitForFunction(oldHeight => document.querySelector('.ride-panel').getBoundingClientRect().height > oldHeight,initial);
+    assert.equal(await chart(page).getAttribute('data-map-zoom'),afterTap);
+    const viewport=await page.evaluate(()=>({
+      meta:document.querySelector('meta[name=viewport]').content,
+      panel:getComputedStyle(document.querySelector('.ride-panel')).touchAction,
+    }));
+    assert.doesNotMatch(viewport.meta,/user-scalable\s*=\s*no|maximum-scale\s*=\s*1(?:\D|$)/i);
+    assert.notEqual(viewport.panel,'none');
+    const panel=await page.locator('.ride-panel').boundingBox();
+    const scroll=await page.locator('.ride-panel').evaluate(element=>element.scrollTop);
+    const mapPose=await chart(page).getAttribute('data-map-yaw');
+    await touch('touchStart',[[140,Math.round(panel.y+160),1]]);
+    await touch('touchMove',[[140,Math.round(panel.y+80),1]]);
+    await touch('touchEnd',[]);
+    await page.waitForFunction(top=>document.querySelector('.ride-panel').scrollTop>top,scroll);
+    assert.equal(await chart(page).getAttribute('data-map-yaw'),mapPose);
+    const outside=Math.round(panel.y+124);
+    await touch('touchStart',[[148,outside,1],[226,outside,2]]);
+    for(const spread of [15,28,50,64]) {
+      await touch('touchMove',[[148-spread,outside,1],[226+spread,outside,2]]);
+      await page.waitForTimeout(28);
+    }
+    await touch('touchEnd',[]);
+    await page.waitForFunction(()=>visualViewport.scale>1.1);
     await context.close();
   });
   await stage('PWA install metadata, project subpath and offline reload',async()=>{
@@ -441,7 +684,7 @@ try {
     await button(page,'呼叫飛船').waitFor();
     await context.close();
   });
-  if(process.env.WARPGO_WEBKIT==='1') await stage('WebKit mobile viewport, search and full short-haul booking',async()=>{
+  if(process.env.WARPGO_WEBKIT==='1') await stage('WebKit mobile double-tap, scoped Safari gesture guard and short-haul booking',async()=>{
     const webkitBrowser=await webkit.launch({headless:true});
     try {
       const context=await webkitBrowser.newContext(mobile(390,844));
@@ -453,6 +696,28 @@ try {
       await page.getByRole('heading',{name:'下一站，去哪裡？'}).waitFor();
       await page.locator('[data-map-mode]').waitFor();
       await checkDimensions(page,390);
+      await page.waitForTimeout(200);
+      const mapTap=await page.evaluate(()=>{
+        const box=document.querySelector('.star-map').getBoundingClientRect();
+        const margin=[[0,0],[-22,0],[22,0],[0,-22],[0,22]];
+        for(let y=box.top+105;y<box.bottom-46;y+=17)for(let x=72;x<box.right-72;x+=18) {
+          if(margin.every(([dx,dy])=>document.elementFromPoint(x+dx,y+dy)?.getAttribute('data-testid')==='chart-gesture'))return {x,y};
+        }
+        return null;
+      });
+      assert.ok(mapTap);
+      await page.touchscreen.tap(mapTap.x,mapTap.y);
+      await page.touchscreen.tap(mapTap.x,mapTap.y);
+      await page.waitForFunction(()=>Number(document.querySelector('.star-map').dataset.mapZoom)>1);
+      const safari=await page.evaluate(()=>{
+        const gesture=target=>{
+          const event=new Event('gesturestart',{bubbles:true,cancelable:true});
+          target.dispatchEvent(event);return event.defaultPrevented;
+        };
+        return {map:gesture(document.querySelector('.chart-hit')),page:gesture(document.querySelector('.ride-panel')),
+          scale:visualViewport.scale};
+      });
+      assert.deepEqual(safari,{map:true,page:false,scale:1});
       await pickBody(page,{query:'Moon',title:'月球',port:'靜海太空港',touch:true});
       await requestRide(page,true);
       await settleRide(page,true);

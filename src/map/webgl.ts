@@ -1,13 +1,14 @@
-import { BufferGeometry, CircleGeometry, Color, Float32BufferAttribute, InstancedMesh, LineBasicMaterial, LineSegments,
+import { BufferGeometry, CircleGeometry, Color, DynamicDrawUsage, Float32BufferAttribute, InstancedMesh, LineBasicMaterial, LineSegments,
   Matrix4, MeshBasicMaterial, OrthographicCamera, Scene, WebGLRenderer } from 'three';
 import { LINE_STYLES, type Style } from './model.ts';
+import type { createFlightRenderer, FlightFrame } from './flightRenderer.ts';
 
 export type Segment = { x1: number; y1: number; x2: number; y2: number; z: number; style: Style };
 export type ChartDot = { x:number; y:number; z:number; color:string };
 
-export function createRenderer(canvas: HTMLCanvasElement, low: boolean, onLost: () => void) {
+export function createRenderer(canvas: HTMLCanvasElement, low: boolean, onLost: () => void,onRestored:()=>void) {
   const renderer = new WebGLRenderer({canvas,alpha:true,antialias:!low,powerPreference:'low-power'});
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1,low ? 1 : 1.65));
+  const highRatio=Math.min(devicePixelRatio || 1,low ? 1 : 1.65);
   renderer.setClearColor(0x000000,0);
   const scene = new Scene();
   const camera = new OrthographicCamera(-1,1,1,-1,.01,10);
@@ -29,15 +30,21 @@ export function createRenderer(canvas: HTMLCanvasElement, low: boolean, onLost: 
   });
   const lost = (event: Event) => {event.preventDefault();onLost();};
   canvas.addEventListener('webglcontextlost',lost);
-  let previousWidth = 0, previousHeight = 0, slow = 0;
+  canvas.addEventListener('webglcontextrestored',onRestored);
+  let previousWidth=0,previousHeight=0,ratio=0,slow=0,compact=low;
+  let flight:ReturnType<typeof createFlightRenderer>|undefined;
+  let loading:Promise<void>|undefined,disposed=false;
+  function resize(width:number,height:number,pixelRatio:number) {
+    if(ratio!==pixelRatio) {
+      ratio=pixelRatio;renderer.setPixelRatio(ratio);
+    }
+    if(previousWidth!==width || previousHeight!==height) {
+      previousWidth=width;previousHeight=height;renderer.setSize(width,height,false);
+    }
+  }
   return {
     render(width: number,height: number,segments: Segment[],dots:ChartDot[]) {
-      const started = performance.now();
-      if (previousWidth !== width || previousHeight !== height) {
-        renderer.setSize(width,height,false);
-        previousWidth = width;
-        previousHeight = height;
-      }
+      resize(width,height,highRatio);
       for (const {style,line,dash} of layers) {
         const vertices: number[] = [];
         const toWorld = (x: number,y: number,z: number) => vertices.push(x / width * 2 - 1,1 - y / height * 2,Math.max(-.9,Math.min(.9,z)));
@@ -54,9 +61,15 @@ export function createRenderer(canvas: HTMLCanvasElement, low: boolean, onLost: 
             }
           }
         }
-        line.geometry.dispose();
-        line.geometry = new BufferGeometry();
-        line.geometry.setAttribute('position',new Float32BufferAttribute(vertices,3));
+        let position=line.geometry.getAttribute('position') as Float32BufferAttribute|undefined;
+        if(!position||position.array.length<vertices.length) {
+          line.geometry.dispose();line.geometry=new BufferGeometry();
+          const capacity=2**Math.ceil(Math.log2(Math.max(vertices.length,256)));
+          position=new Float32BufferAttribute(new Float32Array(capacity),3).setUsage(DynamicDrawUsage);
+          line.geometry.setAttribute('position',position);
+        }
+        position.array.set(vertices);position.needsUpdate=true;
+        line.geometry.setDrawRange(0,vertices.length/3);
       }
       instanced.count=Math.min(capacity,dots.length);
       for(let index=0;index<instanced.count;index++){
@@ -69,18 +82,35 @@ export function createRenderer(canvas: HTMLCanvasElement, low: boolean, onLost: 
       instanced.instanceMatrix.needsUpdate=true;
       if(instanced.instanceColor)instanced.instanceColor.needsUpdate=true;
       renderer.render(scene,camera);
-      if (performance.now() - started > 65) slow++;
-      else slow = Math.max(0,slow-1);
-      if (slow > 5) onLost();
+    },
+    prepareFlight() {
+      loading??=import('./flightRenderer.ts').then(({createFlightRenderer})=>{
+        if(!disposed)flight=createFlightRenderer(renderer);
+      });
+      return loading;
+    },
+    renderFlight(width:number,height:number,frame:FlightFrame,time:number) {
+      if(!flight)return undefined;
+      const frugal=compact||frame.low;
+      const started=performance.now();
+      resize(width,height,frugal?Math.min(.92,highRatio):highRatio);
+      const result=flight.render(width,height,{...frame,low:frugal},time);
+      if(!compact) {
+        slow=performance.now()-started>19?slow+1:Math.max(0,slow-1);
+        if(slow>7)compact=true;
+      }
+      return result;
     },
     dispose() {
+      disposed=true;
       canvas.removeEventListener('webglcontextlost',lost);
+      canvas.removeEventListener('webglcontextrestored',onRestored);
       for (const {line,material} of layers) {line.geometry.dispose();material.dispose();}
       instanced.dispose();
       dotGeometry.dispose();
       dotMaterial.dispose();
+      flight?.dispose();
       renderer.dispose();
-      renderer.forceContextLoss();
     },
   };
 }

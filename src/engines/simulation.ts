@@ -1,4 +1,3 @@
-import { SERVICES } from '../data/economy.ts';
 import type { FlightPhase, Leg, Plan, RouteCondition, Speed, Traffic, Trip, Vec } from '../types.ts';
 import { dispatch, SEARCH_RADII } from './dispatch.ts';
 import { clamp, lerp } from './geometry.ts';
@@ -22,6 +21,7 @@ export interface Track {
   remainingLy: number; jumps: number; nextGate?: string; remainingMinutes: number; fraction: number;
   distanceProgress?: number; condition?: RouteCondition; speedKmS?: number; acceleration?: number;
   gravityMs2?: number; energyUsed?: number; waitMinutes?: number;
+  jumpProgress?: number;
 }
 export function trackPlan(plan: Plan, minute: number): Track {
   const legs = plan.legs;
@@ -50,6 +50,7 @@ export function trackPlan(plan: Plan, minute: number): Track {
         if (emerged) { remainingLy -= leg.spanLy; jumps++; }
         return {position:emerged?leg.to:leg.from,phase,leg,legMinute:time,legIndex:index,condition:'wormhole',
           remainingLy:Math.max(0,remainingLy),jumps,nextGate,remainingMinutes,fraction,
+          jumpProgress:clamp((time-leg.waiting)/Math.max(.001,transit*.82),0,1),
           energyUsed:energyUsed+leg.energy*clamp((time-leg.waiting)/Math.max(.001,transit),0,1),
           waitMinutes:Math.max(0,leg.waiting-time)};
       }
@@ -91,6 +92,12 @@ export function statusTrack(trip: Trip, now: number) {
   if (trip.status === 'boarding') track.position = trip.from.position;
   return track;
 }
+export function energyRemaining(trip:Trip,track?:Track) {
+  const battery=trip.match?.ship.energy??80;
+  const planned=trip.quote.legs.reduce((sum,leg)=>sum+leg.energy,0);
+  const used=trip.prefix.reduce((sum,leg)=>sum+leg.energy,track?.energyUsed??0);
+  return Math.max(0,battery-43*used/Math.max(planned,1));
+}
 export function dispatchRadius(trip: Trip, now: number) {
   return SEARCH_RADII[Math.min(SEARCH_RADII.length - 1,Math.max(0,Math.floor((now - trip.stageAt) / SEARCH_STEP_MS)))];
 }
@@ -127,13 +134,6 @@ export function advanceTrip(trip: Trip, now: number, traffic: Traffic): Trip {
 export function simulateSpeed(trip: Trip, speed: Speed, now: number): Trip {
   return trip.status === 'traveling' ? {...trip, minute:clockMinute(trip,now),speed,stageAt:now} : {...trip,speed};
 }
-export function tripSpeedLabel(trip: Trip, track: Track) {
-  if (!['cruise','joinCorridor','jumpApproach','detour','gravityAssist'].includes(track.phase)) return 0;
-  const leg = track.leg;
-  return leg && leg.kind !== 'wormhole'
-    ? leg.distanceLy / Math.max(.001,leg.duration-leg.refuel-(leg.delayMinutes??0)) : SERVICES[trip.service].speed;
-}
-
 export function replanTrip(trip: Trip, traffic: Traffic, now: number): Trip {
   if (['scheduled','arrived','paid','completed','cancelled'].includes(trip.status)) return trip;
   const phase = trip.status === 'paused' ? trip.pausedFrom ?? 'traveling' : trip.status;

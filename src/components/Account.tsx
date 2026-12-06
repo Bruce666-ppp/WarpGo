@@ -1,11 +1,12 @@
 import { useState,type FormEvent } from 'react';
-import { BookOpen,Bookmark,Check,CircleHelp,Compass,Copy,Globe2,History,Languages,MapPin,Plus,Settings2,Share2,Shield,Star,Trash2,UserRound,Wallet } from 'lucide-react';
+import { BookOpen,Bookmark,Check,ChevronDown,CircleHelp,Compass,Copy,Globe2,History,Languages,MapPin,Plus,Settings2,Share2,Shield,Star,Trash2,UserRound,Wallet } from 'lucide-react';
 import { getBody,getPort,solarEpoch } from '../data/catalog.ts';
 import { ECONOMY } from '../data/economy.ts';
+import { DEFAULT_IMMERSION,type Immersion } from '../data/immersion.ts';
 import { parseCredits } from '../engines/pricing.ts';
 import { replayPlan } from '../engines/simulation.ts';
 import { useI18n } from '../i18n.ts';
-import { balances,removeFavorite,setPreferences,topUp,type Data,type StoreIssue } from '../store.ts';
+import { balances,removeFavorite,setImmersion,setPreferences,topUp,type Data,type StoreIssue } from '../store.ts';
 import type { Favorite,Port,Quality,Speed } from '../types.ts';
 import { Chip,Dialog,ListButton,Notice,Values } from './common.tsx';
 
@@ -122,7 +123,27 @@ export function FavoriteForm({item,onSave,close}: {item:{bodyId:string;portId?:s
   </form></Dialog>;
 }
 
-export function AccountPage({data,open,goTrips,install}: {data:Data;open:(dialog:'language'|'wallet'|'favorites'|'home'|'help'|'sources'|'about'|'reset'|'share')=>void;goTrips:()=>void;install:()=>void}) {
+function ImmersionSettings({data}:{data:Data}) {
+  const {t,n}=useI18n();
+  const options={...DEFAULT_IMMERSION,...data.immersion};
+  const switches=['dynamicSpace','speedLines','cameraShake','engineTrail','autoFollow','reducedMotion','lowPower'] as const;
+  return <details className="immersion-settings">
+    <summary><span>{t('immersionSettings')}</span><ChevronDown size={16}/></summary>
+    {switches.map(key=><label className="settings-line" key={key}>{t(key==='reducedMotion'?'reduceMotion':key)}
+      <input type="checkbox" role="switch" checked={options[key]} onChange={e=>void setImmersion({[key]:e.target.checked})}/>
+    </label>)}
+    <label className="settings-line">{t('jumpEffects')}<select value={options.jumpEffects}
+      onChange={e=>void setImmersion({jumpEffects:Number(e.target.value) as Immersion['jumpEffects']})}>
+      {(['jumpOff','jumpStandard','jumpStrong'] as const).map((key,index)=><option value={index} key={key}>{t(key)}</option>)}
+    </select></label>
+    <label className="settings-line volume-setting"><span>{t('ambientVolume')}</span><input type="range" min={0} max={100} step={5}
+      value={options.ambientVolume} onChange={e=>void setImmersion({ambientVolume:Number(e.target.value)})}/>
+      <output>{n(options.ambientVolume)}%</output>
+    </label>
+  </details>;
+}
+
+export function AccountPage({data,open,goTrips,install,activateSound}: {data:Data;open:(dialog:'language'|'wallet'|'favorites'|'home'|'help'|'sources'|'about'|'reset'|'share')=>void;goTrips:()=>void;install:()=>void;activateSound:()=>void}) {
   const {t,n,names,body,dist,money} = useI18n();
   const balance=balances(data);
   const [name,setName] = useState(data.nickname);
@@ -172,9 +193,13 @@ export function AccountPage({data,open,goTrips,install}: {data:Data;open:(dialog
         <label className="settings-line">{t('speedSetting')}<select value={data.speed} onChange={e=>void setPreferences({speed:Number(e.target.value) as Speed})}>
           {[1,10,100,1000].map(speed=><option value={speed} key={speed}>{speed}×</option>)}
         </select></label>
-        <label className="settings-line">{t('sound')}<input type="checkbox" role="switch" checked={data.sound} onChange={e=>void setPreferences({sound:e.target.checked})}/></label>
+        <label className="settings-line">{t('sound')}<input type="checkbox" role="switch" checked={data.sound} onChange={e=>{
+          if(e.target.checked)activateSound();
+          void setPreferences({sound:e.target.checked});
+        }}/></label>
         <label className="settings-line" title={t('liveIncidentsHint')}>{t('liveIncidents')}<input type="checkbox" role="switch"
           checked={data.liveIncidents??false} onChange={e=>void setPreferences({liveIncidents:e.target.checked})}/></label>
+        <ImmersionSettings data={data}/>
       </div>
       <div className="paper-card">
         <h2>{t('help')}</h2>
