@@ -6,9 +6,10 @@ import { DEFAULT_IMMERSION,type Immersion } from '../data/immersion.ts';
 import { parseCredits } from '../engines/pricing.ts';
 import { replayPlan } from '../engines/simulation.ts';
 import { useI18n } from '../i18n.ts';
-import { balances,removeFavorite,setImmersion,setPreferences,topUp,type Data,type StoreIssue } from '../store.ts';
+import { balances,removeFavorite,setImmersion,setPreferences,type Data,type StoreIssue } from '../store.ts';
 import type { Favorite,Port,Quality,Speed } from '../types.ts';
 import { Chip,Dialog,ListButton,Notice,Values } from './common.tsx';
+import { TopUpPayment, type TopUpAttempt } from './TopUpPayment.tsx';
 
 const DEMO_URL='https://bruce666-ppp.github.io/WarpGo/';
 const demoQr=new URL('../../docs/warpgo-qr.png',import.meta.url).href;
@@ -37,32 +38,34 @@ export function WalletDialog({data,close}: {data:Data;close:()=>void}) {
   const balance=balances(data);
   const [amount,setAmount] = useState('');
   const [issue,setIssue] = useState<StoreIssue>(null);
-  const [success,setSuccess] = useState(false);
-  const [busy,setBusy] = useState(false);
+  const [payment,setPayment] = useState<TopUpAttempt>();
   const [filter,setFilter] = useState<'all'|'refund'>('all');
 
-  async function submit(cents?:number) {
-    const value=cents??parseCredits(amount);
-    setSuccess(false);
-    if (!value) {setIssue('invalidAmount');return;}
-    setBusy(true);
-    try {
-      const problem=await topUp(value);
-      setIssue(problem);setSuccess(!problem);
-      if (!problem) setAmount('');
-    } finally {setBusy(false);}
+  function submit(event:FormEvent) {
+    event.preventDefault();
+    const cents=parseCredits(amount);
+    if (!cents || balance.total+cents>ECONOMY.maxCents) {setIssue('invalidAmount');return;}
+    setIssue(null);
+    const attempt={id:crypto.randomUUID(),cents};
+    setPayment(current=>current??attempt);
   }
+  if(payment)return <TopUpPayment attempt={payment} data={data} close={paid=>{
+    setPayment(undefined);
+    if(paid)setAmount('');
+  }}/>;
+
   return <Dialog title={t('wallet')} close={close}><div className="dialog-stack">
     <div className="wallet-balance"><Wallet size={21}/><span>{t('balance')}</span><strong>{money(balance.spendable,true)}</strong><small>{t('credits')} · GCR</small></div>
     {!!balance.held && <Values rows={[[t('held'),money(balance.held,true)]]}/>}
     <h3>{t('topUp')}</h3><p className="muted compact">{t('topUpDescription')}</p>
-    <div className="topup-grid">{ECONOMY.topUps.map(item=><button type="button" key={item} className="secondary-button" disabled={busy} onClick={()=>void submit(item*100)}>{money(item*100)}</button>)}</div>
-    <form className="inline-form" onSubmit={e=>{e.preventDefault();void submit();}}>
+    <div className="topup-grid">{ECONOMY.topUps.map(item=><button type="button" key={item} className="secondary-button"
+      aria-pressed={amount===String(item)} onClick={()=>{setAmount(String(item));setIssue(null);}}>{money(item*100)}</button>)}</div>
+    <form className="inline-form" onSubmit={submit}>
       <label className="sr-only" htmlFor="credit-amount">{t('topUpAmount')}</label>
       <input id="credit-amount" inputMode="decimal" placeholder={t('topUpAmount')} value={amount} onChange={e=>setAmount(e.target.value)} />
-      <button type="submit" className="primary-button" disabled={busy}>{t('topUp')}</button>
+      <button type="submit" className="primary-button">{t('topUp')}</button>
     </form>
-    {issue&&<Notice>{t(issue)}</Notice>}{success&&<Notice good>{t('topUpSuccess')}</Notice>}
+    {issue&&<Notice>{t(issue)}</Notice>}
     <h3>{t('offers')}</h3>
     <div className="wallet-offer"><Star size={20}/><div><strong>{t('couponTitle')}</strong><small>{data.couponAvailable?t('couponDescription',{amount:money(ECONOMY.couponCents)}):t('usedCoupon')}</small></div></div>
     <div className="section-heading"><h3>{t('paymentHistory')}</h3><div className="chip-row">

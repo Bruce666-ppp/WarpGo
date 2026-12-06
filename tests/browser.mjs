@@ -55,7 +55,9 @@ async function create(options={}) {
 }
 const button=(page,name)=>page.getByRole('button',{name,exact:true});
 const dialog=page=>page.getByRole('dialog');
+const namedDialog=(page,name)=>page.getByRole('dialog',{name,exact:true});
 const state=page=>page.evaluate(()=>JSON.parse(localStorage.getItem('warpgo-v1')));
+const topUps=async page=>(await state(page))?.ledger.filter(row=>row.type==='topup')??[];
 const status=(page,key)=>page.locator('[data-order-status="'+key+'"]');
 const press=(locator,touch)=>touch?locator.tap():locator.click();
 const travelNav=(page,name)=>page.locator('nav:visible').getByRole('link',{name,exact:true});
@@ -63,6 +65,16 @@ const active=db=>db.trips.find(trip=>trip.id===db.activeId);
 const chart=page=>page.locator('.star-map');
 const rendered=(page,scene)=>page.locator('[data-map-scene="navigation"][data-flight-frame="'+scene+'"]');
 const startOf=(trip,index)=>trip.plan.boarding+trip.plan.legs.slice(0,index).reduce((sum,leg)=>sum+leg.duration,0);
+async function enterPin(panel,digits,touch=false) {
+  for(const digit of digits)await press(button(panel,digit),touch);
+}
+async function finishTopUp(page,touch=false) {
+  await enterPin(namedDialog(page,'確認付款'),'531708',touch);
+  const success=namedDialog(page,'付款成功');
+  await success.getByText('星元已到賬',{exact:true}).waitFor();
+  await press(button(success,'完成'),touch);
+  await namedDialog(page,'星元錢包').waitFor();
+}
 async function showCamera(page,name,value) {
   await button(page,'飛行視角').tap();
   await page.locator('.camera-popover').getByRole('button',{name,exact:true}).tap();
@@ -452,10 +464,10 @@ try {
     const {page,context}=await create();
     await pickBody(page,{query:'3C 273',title:'類星體 3C 273',port:'深空 273 觀測站'});
     await page.getByText('可用餘額不足。請先模擬充值。',{exact:false}).first().waitFor();
-    await page.locator('.quote-checkout').getByRole('button',{name:'模擬充值',exact:true}).click();
+    await page.locator('.quote-checkout').getByRole('button',{name:'充值',exact:true}).click();
     await dialog(page).getByRole('textbox',{name:'自訂充值金額',exact:true}).fill('30000000000.05');
-    await dialog(page).getByRole('button',{name:'模擬充值',exact:true}).click();
-    await dialog(page).getByText('星元已存入錢包',{exact:true}).waitFor();
+    await dialog(page).getByRole('button',{name:'充值',exact:true}).click();
+    await finishTopUp(page);
     assert.equal((await state(page)).ledger.find(row=>row.type==='topup').cents,3_000_000_000_005);
     await dialog(page).getByRole('button',{name:'關閉',exact:true}).click();
     await requestRide(page);
@@ -465,6 +477,105 @@ try {
     assert.ok(trip.quote.fare.total>1e11);
     await settleRide(page);
     assert.equal((await state(page)).port.bodyId,'3c273');
+    await context.close();
+  });
+  await stage('Wallet top-up on a narrow phone with masked PIN, cancellation, reload and one credit',async()=>{
+    const {page,context}=await create(mobile(320,568));
+    const wallet=namedDialog(page,'星元錢包');
+    const panel=namedDialog(page,'確認付款');
+    const open=()=>button(page,'星元錢包').tap();
+    const begin=()=>button(wallet,'充值').tap();
+    const storage=()=>page.evaluate(()=>localStorage.getItem('warpgo-v1'));
+    const holdWalletLock=()=>page.evaluate(()=>new Promise(granted=>{
+      const hold=new Promise(release=>{window.releaseTopUpTestLock=release;});
+      void navigator.locks.request('warpgo-v1',()=>{granted();return hold;});
+    }));
+    const waitForPendingCredit=()=>page.waitForFunction(async()=>
+      (await navigator.locks.query()).pending.some(lock=>lock.name==='warpgo-v1'));
+
+    await open();
+    const initial=await storage();
+    const preset=button(wallet,'✦100,000');
+    await preset.tap();
+    assert.equal(await preset.getAttribute('aria-pressed'),'true');
+    assert.equal(await storage(),initial);
+    await begin();
+    await panel.getByText('WarpGo',{exact:true}).waitFor();
+    const box=await panel.boundingBox();
+    assert.ok(box.x>=0 && box.x+box.width<=320 && box.y>=0 && box.y+box.height<=569);
+    assert.ok(await panel.getByText('僅供模擬體驗，請勿輸入真實付款密碼。',{exact:true}).isVisible());
+    assert.equal(await panel.locator('input').count(),0);
+    await page.screenshot({path:'test-results/warpgo-topup-320.png'});
+    await enterPin(panel,'53170',true);
+    const filled=panel.locator('.topup-pin [data-filled="true"]');
+    assert.equal(await filled.count(),5);
+    await button(panel,'刪除一位數字').tap();
+    assert.equal(await filled.count(),4);
+    assert.equal(await storage(),initial);
+    await button(panel,'關閉').tap();
+    await wallet.waitFor();
+
+    await begin();
+    await holdWalletLock();
+    await enterPin(panel,'111111',true);
+    await panel.getByText('付款處理中…',{exact:true}).waitFor();
+    await waitForPendingCredit();
+    assert.equal(await storage(),initial);
+    await button(panel,'取消').tap();
+    await wallet.waitFor();
+    await page.evaluate(()=>window.releaseTopUpTestLock());
+    await page.waitForFunction(async()=>!(await navigator.locks.query()).pending.length);
+    assert.deepEqual(await topUps(page),[]);
+
+    await begin();
+    await holdWalletLock();
+    await enterPin(panel,'258036',true);
+    await waitForPendingCredit();
+    await page.reload();
+    assert.deepEqual(await topUps(page),[]);
+
+    await open();
+    await preset.tap();
+    await begin();
+    await finishTopUp(page,true);
+    await wallet.locator('.wallet-balance').getByText('✦100,100,000.00',{exact:true}).waitFor();
+    const rows=await topUps(page);
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].cents,10_000_000);
+    assert.deepEqual(Object.keys(rows[0]).sort(),['at','cents','id','type']);
+    await page.reload();
+    assert.deepEqual(await topUps(page),rows);
+    await context.close();
+  });
+  await stage('Wallet top-up in English on desktop with custom cents and keyboard entry',async()=>{
+    const {page,context}=await create();
+    await button(page,'選擇顯示語言').click();
+    await button(dialog(page),'English').click();
+    await button(page,'Credit wallet').click();
+    const wallet=namedDialog(page,'Credit wallet');
+    const custom=wallet.getByRole('textbox',{name:'Custom top-up amount',exact:true});
+    await custom.fill('25.70');
+    await button(wallet,'Top Up').click();
+    const panel=namedDialog(page,'Confirm Payment');
+    await panel.getByText('✦25.70',{exact:true}).waitFor();
+    await panel.getByText('Simulation only. Do not enter a real payment PIN.',{exact:true}).waitFor();
+    const pin=panel.getByRole('group',{name:'Six-digit payment PIN',exact:true});
+    await pin.focus();
+    await page.keyboard.type('97310');
+    await page.keyboard.press('Backspace');
+    assert.equal(await panel.locator('.topup-pin [data-filled="true"]').count(),4);
+    assert.deepEqual(await topUps(page),[]);
+    await page.keyboard.type('628885');
+    const success=namedDialog(page,'Payment Successful');
+    await success.getByText('Credits Added',{exact:true}).waitFor();
+    await success.getByText('✦100,000,025.70',{exact:true}).waitFor();
+    const rows=await topUps(page);
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].cents,2570);
+    await button(success,'Done').click();
+    await wallet.waitFor();
+    assert.equal(await custom.inputValue(),'');
+    assert.deepEqual(await topUps(page),rows);
     await context.close();
   });
   await stage('Traditional Chinese and English, reservations, cancellation and demo sharing',async()=>{
@@ -677,14 +788,15 @@ try {
     await page.reload();
     await page.getByText('已離線，仍可使用已快取的星圖和本機訂單。',{exact:true}).waitFor();
     await pickBody(page,{query:'M104',title:'草帽星系',port:'草帽星系軌道站',touch:true});
-    await page.locator('.quote-checkout').getByRole('button',{name:'模擬充值',exact:true}).tap();
+    await page.locator('.quote-checkout').getByRole('button',{name:'充值',exact:true}).tap();
     await dialog(page).getByRole('button',{name:'✦1,000,000,000',exact:true}).tap();
-    await dialog(page).getByText('星元已存入錢包',{exact:true}).waitFor();
+    await dialog(page).getByRole('button',{name:'充值',exact:true}).tap();
+    await finishTopUp(page,true);
     await dialog(page).getByRole('button',{name:'關閉',exact:true}).tap();
     await button(page,'呼叫飛船').waitFor();
     await context.close();
   });
-  if(process.env.WARPGO_WEBKIT==='1') await stage('WebKit mobile double-tap, scoped Safari gesture guard and short-haul booking',async()=>{
+  if(process.env.WARPGO_WEBKIT==='1') await stage('WebKit mobile map gestures, wallet top-up and short-haul booking',async()=>{
     const webkitBrowser=await webkit.launch({headless:true});
     try {
       const context=await webkitBrowser.newContext(mobile(390,844));
@@ -718,6 +830,13 @@ try {
           scale:visualViewport.scale};
       });
       assert.deepEqual(safari,{map:true,page:false,scale:1});
+      await button(page,'星元錢包').tap();
+      const wallet=namedDialog(page,'星元錢包');
+      await button(wallet,'✦100,000').tap();
+      await button(wallet,'充值').tap();
+      await finishTopUp(page,true);
+      assert.equal((await topUps(page))[0].cents,10_000_000);
+      await button(wallet,'關閉').tap();
       await pickBody(page,{query:'Moon',title:'月球',port:'靜海太空港',touch:true});
       await requestRide(page,true);
       await settleRide(page,true);

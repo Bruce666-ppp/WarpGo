@@ -141,14 +141,20 @@ export function tick(now = Date.now()) {
   });
 }
 
-export async function topUp(amount: number): Promise<StoreIssue> {
+export async function topUp(amount: number, id: string = crypto.randomUUID(), signal?: AbortSignal): Promise<StoreIssue> {
   let result: StoreIssue = null;
   await change(state => {
+    if (signal?.aborted) return state;
+    const existing = state.ledger.find(item => item.id === id);
+    if (existing) {
+      if (existing.type !== 'topup' || existing.cents !== amount) result = 'invalidAmount';
+      return state;
+    }
     if (!Number.isSafeInteger(amount) || amount <= 0 || balances(state).total + amount > ECONOMY.maxCents) {
       result = 'invalidAmount';
       return state;
     }
-    return {...state,ledger:[{id:crypto.randomUUID(),type:'topup',cents:amount,at:Date.now()},...state.ledger]};
+    return {...state,ledger:[{id,type:'topup',cents:amount,at:Date.now()},...state.ledger]};
   });
   return result;
 }

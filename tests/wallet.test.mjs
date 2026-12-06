@@ -63,3 +63,21 @@ test('wallet rejects an unaffordable cosmic order then accepts simulated top-up'
   assert.ok(api.balances(api.getData()).held>100_000_000_00);
   assert.equal(await api.topUp(9_000_000_000_000_000),'invalidAmount');
 });
+
+test('a top-up attempt adds one credit record, and an aborted attempt adds none',async()=>{
+  await api.resetSimulation();
+  const initial=api.balances(api.getData()).total;
+  const amount=365_025,id='topup-test';
+  const abandoned=new AbortController();
+  abandoned.abort();
+  await api.topUp(amount,'abandoned-topup',abandoned.signal);
+  assert.equal(api.balances(api.getData()).total,initial);
+
+  await Promise.all([api.topUp(amount,id),api.topUp(amount,id),api.topUp(amount,id)]);
+  assert.equal(await api.topUp(amount+1,id),'invalidAmount');
+  const recovered=JSON.parse(db.get('warpgo-v1'));
+  const records=recovered.ledger.filter(row=>row.type==='topup');
+  assert.equal(records.length,1);
+  assert.deepEqual(records[0],{id,type:'topup',cents:amount,at:records[0].at});
+  assert.equal(api.balances(recovered).total,initial+amount);
+});
