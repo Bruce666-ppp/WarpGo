@@ -7,7 +7,7 @@ The production build is tested under the `/WarpGo/` project path. Chromium and P
 ## Automated coverage / 自動測試範圍
 
 - 27 engine and wallet tests cover catalogue search, local gravity and escape speeds, continuous motion, 3D clearance, orbital and corridor geometry, the Jupiter flyby, live traffic and departure-safe rerouting, fare locking and wallet settlement.
-- The browser suite checks load and layout at 320 × 568, 375 × 667, 390 × 844, 393 × 852, 430 × 932, 768 × 1024, 1440 × 900 and 844 × 390. It also checks map gestures and the draggable sheet, both languages, reservation and cancellation, WebGL context loss, multi-billion credit top-ups and offline PWA access.
+- The browser suite checks load and layout at 320 × 568, 375 × 667, 390 × 844, 393 × 852, 430 × 932, 768 × 1024, 1440 × 900 and 844 × 390. Compact 3D layouts are checked for collisions between the phase readout and map controls, including a 320 × 488 viewport in English. The suite also checks gestures, both languages, reservations, WebGL context loss, multi-billion credit top-ups and offline PWA access.
 - 27 項引擎及錢包測試涵蓋搜尋、引力、軌道速度、逃逸、黑洞淨空、木星助推、交通改道、鎖價與結算。瀏覽器驗收涵蓋八種尺寸及橫向模式，另檢查觸控手勢、雙語、預約、取消、WebGL 降級及 PWA 離線功能。
 
 | Scenario / 場景 | Verification / 驗收內容 |

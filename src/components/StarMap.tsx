@@ -324,11 +324,6 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
     })}
     {shipPoint && inFrame(shipPoint.x,shipPoint.y) && <span className={'map-marker tracking-ship ' + (visibleTrack?.phase === 'jumping' ? 'ship-jump' : '')}
       style={{left:shipPoint.x,top:shipPoint.y}} title={t('activeShip')}><Navigation size={19} style={{transform:'rotate('+heading+'deg)'}} /></span>}
-    {navigating&&navTrack&&<div className="nav-hud">
-      <small>{t(track?'phaseNow':'navPreview')}</small><strong>{t(navTrack.phase)}</strong>
-      {navTrack.speedKmS!==undefined&&<span>{n(navTrack.speedKmS,2)} {t('kilometersPerSecond')}</span>}
-      {(track || navTrack.speedKmS===undefined)&&<span>{t('remainingTime')} · {duration(navTrack.remainingMinutes)}</span>}
-    </div>}
     <div className="map-top">
       <div className="map-title-stack"><div className="map-title">
         <div className="map-kicker"><Compass size={15}/><span>{t('map')}</span></div>
@@ -345,7 +340,10 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
           title={mode!=='3d'?t('mapFallback'):undefined} onClick={()=>chooseScene('navigation')}><Navigation size={14}/>{t('navScene')}</button>
       </div>}</div>
       <div className="map-top-actions">
-        <button type="button" className={'traffic-pill '+(traffic.event === 'normal' ? '' : 'traffic-alert')} onClick={onTraffic}><span />{t(traffic.event === 'normal' ? 'normalShort' : 'trafficShort')}</button>
+        <button type="button" className={'traffic-pill '+(traffic.event === 'normal' ? '' : 'traffic-alert')} onClick={onTraffic}
+          aria-label={t(traffic.event === 'normal' ? 'normalShort' : 'trafficShort')}>
+          <span className="traffic-dot" aria-hidden="true"/><span className="traffic-label">{t(traffic.event === 'normal' ? 'normalShort' : 'trafficShort')}</span>
+        </button>
         <LayerButton label={t('mapLayers')} onClick={()=>setPopover(popover === 'layers' ? null : 'layers')} pressed={popover === 'layers'}><Layers3 size={17}/></LayerButton>
         {popover === 'layers' && <div className="map-popover layers-popover">
           {(Object.keys(layers) as (keyof typeof layers)[]).map(key=><label key={key}><input type="checkbox" checked={layers[key]} onChange={e=>setLayers({...layers,[key]:e.target.checked})}/>{t(layerLabels[key])}</label>)}
@@ -370,6 +368,11 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
             <li key={condition}><i className="legend-condition" style={{borderColor:LINE_STYLES[routeStyle(condition)].color}}/>{t(conditionLabels[condition])}</li>)}
         </ul>
       </div>
+      {navigating&&navTrack&&<div className="nav-hud">
+        <small>{t(track?'phaseNow':'navPreview')}</small><strong>{t(navTrack.phase)}</strong>
+        {navTrack.speedKmS!==undefined&&<span>{n(navTrack.speedKmS,2)} {t('kilometersPerSecond')}</span>}
+        {(track || navTrack.speedKmS===undefined)&&<span>{t('remainingTime')} · {duration(navTrack.remainingMinutes)}</span>}
+      </div>}
       <div className="map-meta">
         <span className="map-scale-caption">{t(!navigating&&plan?'phaseScale':MAP_KEYS[level])}</span>
         <span className="scale-ruler" />

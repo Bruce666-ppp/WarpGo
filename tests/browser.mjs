@@ -101,6 +101,23 @@ async function checkDimensions(page,width) {
   assert.ok(measured.bottom<=measured.height+1,'navigation clipped at '+width);
   assert.equal(measured.scaleObstructed,false,'map controls cover the scale label at '+width);
 }
+async function checkNavigationLayout(page) {
+  const measured=await page.evaluate(()=>{
+    const box=selector=>document.querySelector(selector).getBoundingClientRect();
+    const map=box('.star-map'),hud=box('.nav-hud');
+    const overlap=(a,b)=>a.left<b.right && a.right>b.left && a.top<b.bottom && a.bottom>b.top;
+    const controls=['.map-title-stack','.map-top-actions','.map-legend','.map-right-controls'];
+    return {
+      size:innerWidth+'×'+innerHeight,
+      hudVisible:hud.width>0 && hud.left>=map.left && hud.right<=map.right && hud.top>=map.top && hud.bottom<=map.bottom,
+      hudConflicts:controls.filter(control=>overlap(hud,box(control))),
+      switchConflict:overlap(box('.map-scene-switch'),box('.map-top-actions')),
+    };
+  });
+  assert.ok(measured.hudVisible,'3D phase readout is clipped at '+measured.size);
+  assert.deepEqual(measured.hudConflicts,[],'3D phase readout overlaps controls at '+measured.size);
+  assert.equal(measured.switchConflict,false,'3D mode switch overlaps traffic controls at '+measured.size);
+}
 async function stage(name,action) {
   if (process.env.WARPGO_BROWSER_CHECK && !name.includes(process.env.WARPGO_BROWSER_CHECK)) return;
   await action();
@@ -124,6 +141,25 @@ try {
         await dialog(page).getByRole('button',{name:/^草帽星系 /}).waitFor();
         const box=await input.boundingBox();
         assert.ok(box.y>=0&&box.y+box.height<=height);
+      }
+      await context.close();
+    }
+  });
+  await stage('3D phase readout and map controls on compact phones and in landscape',async()=>{
+    for(const [width,height] of [[320,568],[375,667],[844,390]]) {
+      const {page,context}=await create(mobile(width,height));
+      await pickBody(page,{query:'Moon',title:'月球',port:'靜海太空港',touch:true});
+      await page.locator('[data-map-mode="3d"]').waitFor();
+      await button(page,'3D 領航').tap();
+      await page.locator('[data-map-scene="navigation"]').waitFor();
+      await checkNavigationLayout(page);
+      if(width===320) {
+        await button(page,'選擇顯示語言').tap();
+        await button(dialog(page),'English').tap();
+        await page.waitForFunction(()=>document.documentElement.lang==='en');
+        await checkNavigationLayout(page);
+        await page.setViewportSize({width,height:488});
+        await checkNavigationLayout(page);
       }
       await context.close();
     }
