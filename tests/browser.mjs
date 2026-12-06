@@ -85,13 +85,18 @@ async function checkDimensions(page,width) {
     const map = document.querySelector('.star-map').getBoundingClientRect();
     const panel = document.querySelector('.ride-panel').getBoundingClientRect();
     const nav = document.querySelector(window.innerWidth<900?'.mobile-nav':'.desktop-nav').getBoundingClientRect();
+    const controls = document.querySelector('.map-right-controls').getBoundingClientRect();
+    const scale = document.querySelector('.map-meta').getBoundingClientRect();
+    const scaleObstructed = scale.width > 0 && scale.height > 0 && controls.left < scale.right &&
+      controls.right > scale.left && controls.top < scale.bottom && controls.bottom > scale.top;
     return {width:document.documentElement.scrollWidth,inner:window.innerWidth,map:map.width,panel:panel.width,
-      mapHeight:map.height,bottom:nav.bottom,height:window.innerHeight};
+      mapHeight:map.height,bottom:nav.bottom,height:window.innerHeight,scaleObstructed};
   });
   assert.equal(measured.inner,width);
   assert.ok(measured.width<=width+1,'page overflows at '+width);
   assert.ok(measured.map>200 && measured.mapHeight>=85 && measured.panel>235);
   assert.ok(measured.bottom<=measured.height+1,'navigation clipped at '+width);
+  assert.equal(measured.scaleObstructed,false,'map controls cover the scale label at '+width);
 }
 async function stage(name,action) {
   if (process.env.WARPGO_BROWSER_CHECK && !name.includes(process.env.WARPGO_BROWSER_CHECK)) return;
@@ -275,27 +280,30 @@ try {
     const cdp=await context.newCDPSession(page);
     const touch=async (type,points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points.map(([x,y,id])=>({x,y,id}))});
     const marker=page.locator('.planet-earth');
+    const markerMoved=previous=>page.waitForFunction(oldStyle=>{
+      const newStyle=document.querySelector('.planet-earth')?.getAttribute('style');
+      return Boolean(newStyle && newStyle!==oldStyle);
+    },previous);
     const before=await marker.getAttribute('style');
     await touch('touchStart',[[51,239,1]]);
     await touch('touchMove',[[80,254,1]]);
     await touch('touchEnd',[]);
-    assert.notEqual(await marker.getAttribute('style'),before);
+    await markerMoved(before);
     const panned=await marker.getAttribute('style');
     await touch('touchStart',[[56,220,1],[115,219,2]]);
     await touch('touchMove',[[51,220,1],[122,220,2]]);
     await touch('touchMove',[[43,225,1],[136,231,2]]);
     await touch('touchEnd',[]);
-    await page.waitForTimeout(100);
-    assert.notEqual(await marker.getAttribute('style'),panned);
+    await markerMoved(panned);
     const rotated=await marker.getAttribute('style');
     await button(page,'旋轉星圖').tap();
-    assert.notEqual(await marker.getAttribute('style'),rotated);
+    await markerMoved(rotated);
     const handle=await page.locator('.sheet-handle').boundingBox();
     const initial=(await page.locator('.ride-panel').boundingBox()).height;
     await touch('touchStart',[[Math.round(handle.width/2),Math.round(handle.y+10),1]]);
     await touch('touchMove',[[Math.round(handle.width/2),Math.round(handle.y-64),1]]);
     await touch('touchEnd',[]);
-    assert.ok((await page.locator('.ride-panel').boundingBox()).height>initial);
+    await page.waitForFunction(oldHeight => document.querySelector('.ride-panel').getBoundingClientRect().height > oldHeight,initial);
     await context.close();
   });
   await stage('PWA install metadata, project subpath and offline reload',async()=>{

@@ -10,6 +10,7 @@ import type { Plan, Port, Quality, Traffic } from '../types.ts';
 import { BodyArt } from './BodyArt.tsx';
 
 type Renderer = ReturnType<typeof createRenderer>;
+type ScreenBounds = { left:number; right:number; top:number; bottom:number };
 const BASE: View = {zoom:1,x:0,y:0,yaw:0,pitch:0};
 const SCALES = ['scale0','scale1','scale2','scale3','scale4','scale5','scale6','scale7'] as const;
 const MAP_KEYS = ['scaleUnit0','scaleUnit1','scaleUnit2','scaleUnit3','scaleUnit4','scaleUnit5','scaleUnit6','scaleUnit7'] as const;
@@ -69,7 +70,7 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
   const fallback = useRef<HTMLCanvasElement>(null);
   const surface = useRef<HTMLCanvasElement>(null);
   const object = useRef<Renderer | null>(null);
-  const [size,setSize] = useState({w:0,h:0});
+  const [size,setSize] = useState({w:0,h:0,controls:[] as ScreenBounds[]});
   const [mode,setMode] = useState<'3d'|'2d'>('2d');
   const [attempt,setAttempt] = useState(0);
   const [lost,setLost] = useState(false);
@@ -89,12 +90,19 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
   useEffect(() => {
     const wrapper = region.current;
     if (!wrapper) return;
+    const overlays = Array.from(wrapper.querySelectorAll('.map-title, .map-top-actions, .map-right-controls, .map-bottom > div'));
     const sync = () => {
-      const {width,height} = wrapper.getBoundingClientRect();
-      setSize({w:Math.round(width),h:Math.round(height)});
+      const frame = wrapper.getBoundingClientRect();
+      const controls = overlays.map(node => node.getBoundingClientRect()).filter(rect => rect.width && rect.height)
+        .map(rect => ({
+          left:rect.left-frame.left-3, right:rect.right-frame.left+3,
+          top:rect.top-frame.top-3, bottom:rect.bottom-frame.top+3,
+        }));
+      setSize({w:Math.round(frame.width),h:Math.round(frame.height),controls});
     };
     const observer = new ResizeObserver(sync);
     observer.observe(wrapper);
+    overlays.forEach(node => observer.observe(node));
     sync();
     return () => observer.disconnect();
   },[]);
@@ -222,7 +230,8 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
   const visibleBodies = new Set<string>();
   const visibleLabels = new Set<string>();
   const markerCenters:{x:number;y:number}[]=[];
-  const labelBounds:{left:number;right:number;top:number;bottom:number}[]=[];
+  const labelBounds:ScreenBounds[]=[];
+  const compactChart = w < 560;
   for (const marker of bodyMarkers) {
     const {x,y,z}=project(marker.position);
     if(!inFrame(x,y))continue;
@@ -230,14 +239,17 @@ export function StarMap({pickup,destination,plan,track,quality,traffic,visible,o
     if(level>=2&&!priority&&markerCenters.some(point=>Math.hypot(x-point.x,y-point.y)<19))continue;
     visibleBodies.add(marker.id);
     markerCenters.push({x,y});
-    if(level<2) {visibleLabels.add(marker.id);continue;}
+    if(marker.id === pickup.bodyId) continue;
+    if(level<2 && !compactChart) {visibleLabels.add(marker.id);continue;}
     const diameter=(marker.size??27)*markerScale*clamp(view.zoom,.65,1.6)*clamp(1+z*.14,.7,1.3);
     const width=Math.min(151,Array.from(body(marker.body)).reduce((sum,c)=>sum+(c.charCodeAt(0)>255?12:6.6),0));
     const top=y+Math.max(8,diameter*.38);
     const label={left:x-width/2-4,right:x+width/2+4,top,bottom:top+16};
-    const clear=labelBounds.every(existing=>existing.right<label.left||existing.left>label.right||
-      existing.top>label.bottom||existing.bottom<label.top);
-    if((priority||clear)&&label.left>=1&&label.right<=w-1&&top>51&&top<h-20) {
+    const missesLabel = (existing:ScreenBounds) => existing.right<label.left||existing.left>label.right||
+      existing.top>label.bottom||existing.bottom<label.top;
+    const clearsControls = !compactChart || size.controls.every(missesLabel);
+    if((priority || labelBounds.every(missesLabel)) && clearsControls &&
+      label.left>=1 && label.right<=w-1 && top>(compactChart?0:51) && top<h-20) {
       visibleLabels.add(marker.id);
       labelBounds.push(label);
     }

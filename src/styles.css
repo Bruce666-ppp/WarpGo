@@ -277,7 +277,7 @@ small { font-size: .8125rem; }
 .traffic-pill { display:inline-flex; align-items:center; white-space:nowrap; min-height:34px; padding:5px 8px; gap:6px; border-radius:8px; border:1px solid #62789755; background:#101a2ae8; color:#e5f2ed; font-size:.63rem; font-weight:720; }
 .traffic-pill > span { width:6px; height:6px; flex:none; border-radius:100%; background:#48d99a; box-shadow:0 0 8px #43cc8790; }
 .traffic-alert > span { background:#ffbe62; box-shadow:none; }
-.map-right-controls { position:absolute; right:12px; top:50%; transform:translateY(-28%); z-index:21; display:grid; gap:5px; }
+.map-right-controls { position:absolute; right:12px; bottom:62px; z-index:21; display:grid; gap:5px; }
 .map-control-group { display:grid; gap:0; box-shadow:0 2px 8px #0003; }
 .map-control-group .map-control:first-child { border-radius:9px 9px 0 0; }
 .map-control-group .map-control:last-child { border-radius:0 0 9px 9px; border-top:0; }
@@ -542,7 +542,7 @@ button.map-mode { background:#1a2b40; min-height:25px; border-radius:5px; paddin
   .map-pane { border-radius:19px; }
 }
 @media (max-height:650px) and (max-width:899px) {
-  .map-right-controls { gap:3px; transform:translateY(-15%); top:37%; }.map-control { height:30px; width:30px; }
+  .map-right-controls { gap:3px; transform:translateY(-15%); top:37%; bottom:auto; }.map-control { height:30px; width:30px; }
   .map-pickup { transform:translate(-50%,23px); }
   .map-bottom { bottom:16px; }.scale-ruler,.map-mode { display:none; }
   .ride-heading { margin-bottom:13px; }

@@ -1,10 +1,20 @@
-# WarpGo
+<div align="center">
+  <img src="public/icons/app-192.png" alt="WarpGo logo" width="76" height="76">
+  <h1>WarpGo | 躍行</h1>
+  <p><strong>The universe is just a ride away.</strong></p>
+  <h2><a href="https://bruce666-ppp.github.io/WarpGo/">Live Demo</a></h2>
+  <p><strong>Scan to Experience</strong></p>
+  <p>
+    <a href="https://bruce666-ppp.github.io/WarpGo/"><img src="docs/warpgo-qr.png" alt="Scan to open the WarpGo live demo" width="180" height="180"></a>
+  </p>
+  <p><a href="README.md">繁體中文</a> · <a href="README.en.md">English</a></p>
+</div>
 
-The universe is just a ride away.
+## Overview
 
-WarpGo is a mobile-first interstellar ride simulator. Search real celestial objects, compare routes and ship classes, book a pickup, board, track the flight, pay in Galactic Credits and rate the captain. You start at the fictional Hong Kong Interstellar Port on Earth with 100,000,000 GCR. Reservations, saved places, wallet transactions, trip replays and travel statistics stay on the device.
+A mobile-first interstellar ride-hailing simulator featuring real astronomical data, intelligent route planning, wormhole travel, black hole avoidance, and a fictional galactic economy. Start at the fictional Hong Kong Interstellar Port on Earth with 100,000,000 GCR. Compare ship classes, book a pickup, track your flight and pay in Galactic Credits. Reservations, saved places, wallet transactions, trip replays and travel statistics stay on the device.
 
-[繁體中文](README.md) · [Astronomy and data provenance](docs/ASTRONOMY.md) · [Verification](docs/TEST_REPORT.md)
+[Astronomy and data provenance](docs/ASTRONOMY.md) · [Verification](docs/TEST_REPORT.md) · [MIT license](LICENSE)
 
 ## Run locally
 

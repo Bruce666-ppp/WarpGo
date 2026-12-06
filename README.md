@@ -1,10 +1,20 @@
-# WarpGo 躍行
+<div align="center">
+  <img src="public/icons/app-192.png" alt="WarpGo logo" width="76" height="76">
+  <h1>WarpGo | 躍行</h1>
+  <p><strong>The universe is just a ride away.</strong></p>
+  <h2><a href="https://bruce666-ppp.github.io/WarpGo/">Live Demo</a></h2>
+  <p><strong>Scan to Experience</strong></p>
+  <p>
+    <a href="https://bruce666-ppp.github.io/WarpGo/"><img src="docs/warpgo-qr.png" alt="Scan to open the WarpGo live demo" width="180" height="180"></a>
+  </p>
+  <p><a href="README.md">繁體中文</a> · <a href="README.en.md">English</a></p>
+</div>
 
-宇宙很大，搭船就到了。
+## 項目簡介
 
 WarpGo 是手機優先的星際出行模擬 PWA。你可以從地球的香港星際太空港出發，搜尋真實天體、比較航線及船型、呼叫飛船、登船、追蹤行程、支付星元並評價船長。首程前會獲發 100,000,000 GCR 模擬星元。預約、常用目的地、帳單、航線回放及出行統計均儲存在本機。
 
-[English README](README.en.md) · [天文資料、來源與授權](docs/ASTRONOMY.md) · [驗收報告](docs/TEST_REPORT.md)
+[天文資料、來源與授權](docs/ASTRONOMY.md) · [驗收報告](docs/TEST_REPORT.md) · [MIT 授權](LICENSE)
 
 ## 本機啟動
 

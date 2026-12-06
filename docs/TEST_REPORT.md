@@ -54,4 +54,13 @@ npm run build
 npm run test:browser
 ```
 
+將測試指向 GitHub Pages，可直接檢查公開網站和 HTTPS 下的離線存取。 / Point the same checks at the public deployment to test the hosted experience over HTTPS.
+
+```powershell
+$env:WARPGO_TEST_URL = 'https://bruce666-ppp.github.io/WarpGo/'
+npm run test:browser
+```
+
+README 頂部的 QR Code 以 [PNG](warpgo-qr.png) 和 [SVG](warpgo-qr.svg) 隨專案發佈。兩個檔案以 180 × 180 像素顯示時均解碼至 [WarpGo 線上體驗](https://bruce666-ppp.github.io/WarpGo/)。
+
 額外執行 WebKit 時，先安裝 Playwright WebKit，再以 `WARPGO_WEBKIT=1` 執行瀏覽器測試。在 Windows 使用 PowerShell 時可設定 `$env:WARPGO_WEBKIT = '1'`。截圖寫在 `test-results/`，其中含 320 px、390 px、1440 px 的首頁及仙女座改道畫面。
