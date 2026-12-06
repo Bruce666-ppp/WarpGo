@@ -1,0 +1,217 @@
+[
+  {
+    "id": "m8",
+    "officialName": "Lagoon Nebula",
+    "chineseName": "礁湖星雲",
+    "objectType": "nebula",
+    "aliases": [
+      "M8",
+      "NGC 6523",
+      "礁湖星云"
+    ],
+    "distanceFromEarthLy": 4100,
+    "rightAscension": 270.925,
+    "declination": -24.375,
+    "distanceType": "geometric",
+    "distanceUncertainty": null,
+    "radius": null,
+    "discoveryYear": null,
+    "habitabilityStatus": "unknown",
+    "dataSource": {
+      "title": "NASA Hubble Messier Catalog · CDS SIMBAD (coordinates)",
+      "url": "https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/"
+    },
+    "coordinateConfidence": "catalog",
+    "isFictional": false,
+    "availableSpaceports": [],
+    "position": null,
+    "parentSystem": null,
+    "galaxy": {
+      "en": "Milky Way",
+      "zh": "銀河系"
+    }
+  },
+  {
+    "id": "m16",
+    "officialName": "Eagle Nebula",
+    "chineseName": "鷹狀星雲",
+    "objectType": "nebula",
+    "aliases": [
+      "M16",
+      "NGC 6611",
+      "創生之柱",
+      "鹰状星云"
+    ],
+    "distanceFromEarthLy": 5700,
+    "rightAscension": 274.7,
+    "declination": -13.807,
+    "distanceType": "geometric",
+    "distanceUncertainty": null,
+    "radius": null,
+    "discoveryYear": null,
+    "habitabilityStatus": "unknown",
+    "dataSource": {
+      "title": "NASA Hubble Messier Catalog · CDS SIMBAD (coordinates)",
+      "url": "https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/"
+    },
+    "coordinateConfidence": "catalog",
+    "isFictional": false,
+    "availableSpaceports": [],
+    "position": null,
+    "parentSystem": null,
+    "galaxy": {
+      "en": "Milky Way",
+      "zh": "銀河系"
+    }
+  },
+  {
+    "id": "m20",
+    "officialName": "Trifid Nebula",
+    "chineseName": "三裂星雲",
+    "objectType": "nebula",
+    "aliases": [
+      "M20",
+      "NGC 6514",
+      "三裂星云"
+    ],
+    "distanceFromEarthLy": 5000,
+    "rightAscension": 270.633,
+    "declination": -23.026,
+    "distanceType": "geometric",
+    "distanceUncertainty": null,
+    "radius": null,
+    "discoveryYear": null,
+    "habitabilityStatus": "unknown",
+    "dataSource": {
+      "title": "NASA Hubble Messier Catalog · CDS SIMBAD (coordinates)",
+      "url": "https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/"
+    },
+    "coordinateConfidence": "catalog",
+    "isFictional": false,
+    "availableSpaceports": [],
+    "position": null,
+    "parentSystem": null,
+    "galaxy": {
+      "en": "Milky Way",
+      "zh": "銀河系"
+    }
+  },
+  {
+    "id": "m27",
+    "officialName": "Dumbbell Nebula",
+    "chineseName": "啞鈴星雲",
+    "objectType": "nebula",
+    "aliases": [
+      "M27",
+      "NGC 6853",
+      "哑铃星云"
+    ],
+    "distanceFromEarthLy": 1200,
+    "rightAscension": 299.902,
+    "declination": 22.721,
+    "distanceType": "geometric",
+    "distanceUncertainty": null,
+    "radius": null,
+    "discoveryYear": null,
+    "habitabilityStatus": "unknown",
+    "dataSource": {
+      "title": "NASA Hubble Messier Catalog · CDS SIMBAD (coordinates)",
+      "url": "https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/"
+    },
+    "coordinateConfidence": "catalog",
+    "isFictional": false,
+    "availableSpaceports": [],
+    "position": null,
+    "parentSystem": null,
+    "galaxy": {
+      "en": "Milky Way",
+      "zh": "銀河系"
+    }
+  },
+  {
+    "id": "m63",
+    "officialName": "Sunflower Galaxy",
+    "chineseName": "向日葵星系",
+    "objectType": "galaxy",
+    "aliases": [
+      "M63",
+      "NGC 5055"
+    ],
+    "distanceFromEarthLy": 27000000,
+    "rightAscension": 198.955,
+    "declination": 42.029,
+    "distanceType": "geometric",
+    "distanceUncertainty": null,
+    "radius": null,
+    "discoveryYear": null,
+    "habitabilityStatus": "unknown",
+    "dataSource": {
+      "title": "NASA Hubble Messier Catalog · CDS SIMBAD (coordinates)",
+      "url": "https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/"
+    },
+    "coordinateConfidence": "catalog",
+    "isFictional": false,
+    "availableSpaceports": [],
+    "position": null,
+    "parentSystem": null,
+    "galaxy": null
+  },
+  {
+    "id": "m101",
+    "officialName": "Pinwheel Galaxy",
+    "chineseName": "風車星系",
+    "objectType": "galaxy",
+    "aliases": [
+      "M101",
+      "NGC 5457",
+      "风车星系"
+    ],
+    "distanceFromEarthLy": 25000000,
+    "rightAscension": 210.802,
+    "declination": 54.349,
+    "distanceType": "geometric",
+    "distanceUncertainty": null,
+    "radius": null,
+    "discoveryYear": null,
+    "habitabilityStatus": "unknown",
+    "dataSource": {
+      "title": "NASA Hubble Messier Catalog · CDS SIMBAD (coordinates)",
+      "url": "https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/"
+    },
+    "coordinateConfidence": "catalog",
+    "isFictional": false,
+    "availableSpaceports": [],
+    "position": null,
+    "parentSystem": null,
+    "galaxy": null
+  },
+  {
+    "id": "m104",
+    "officialName": "Sombrero Galaxy",
+    "chineseName": "草帽星系",
+    "objectType": "galaxy",
+    "aliases": [
+      "M104",
+      "NGC 4594",
+      "闊邊帽星系"
+    ],
+    "distanceFromEarthLy": 28000000,
+    "rightAscension": 189.998,
+    "declination": -11.623,
+    "distanceType": "geometric",
+    "distanceUncertainty": null,
+    "radius": null,
+    "discoveryYear": null,
+    "habitabilityStatus": "unknown",
+    "dataSource": {
+      "title": "NASA Hubble Messier Catalog · CDS SIMBAD (coordinates)",
+      "url": "https://science.nasa.gov/mission/hubble/science/explore-the-night-sky/hubble-messier-catalog/"
+    },
+    "coordinateConfidence": "catalog",
+    "isFictional": false,
+    "availableSpaceports": [],
+    "position": null,
+    "parentSystem": null,
+    "galaxy": null
+  }
+]

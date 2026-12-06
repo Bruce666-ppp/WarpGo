@@ -1,0 +1,18 @@
+{
+  "id": "./",
+  "name": "WarpGo 躍行",
+  "short_name": "WarpGo",
+  "description": "宇宙很大，搭船就到了。 The universe is just a ride away.",
+  "start_url": "./#ride",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "lang": "zh-Hant",
+  "icons": [
+    { "src": "./icons/app-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/app-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
